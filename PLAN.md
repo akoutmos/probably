@@ -1,0 +1,253 @@
+# Plan
+
+Where this project stands, what was decided and why, and what comes next. Written on
+2026-12-16 as a handoff, so it assumes no knowledge of the conversation it came from.
+
+`README.md` is for users of the library. This file is for whoever builds it.
+
+## Goal
+
+A library of probabilistic data structures for Elixir that is:
+
+1. **Pure Elixir.** No NIFs and no runtime dependencies.
+2. **Formally verified where possible**, with [Lynx](https://github.com/josevalim/lynx).
+3. **Ready for production**, including storing sketches in a database.
+4. **Broad**, covering most families of these algorithms over time.
+
+The proofs are what sets it apart. Pure Elixir alone does not: ExDataSketch runs without its Rust
+backend, and Approx is pure Elixir too.
+
+## Decisions
+
+Made by the owner:
+
+- Pure Elixir, verified with Lynx, aimed at production use.
+- Sketches can be Ecto columns.
+- Stored sketches are updated through a helper, `Probably.Ecto.merge`, that locks the row.
+- Merging happens in Elixir, not in SQL, so that Lynx covers as much as possible.
+
+Made while building, and open to change:
+
+| Decision | Reason |
+|---|---|
+| Working name `Probably` | Calls read well: `Probably.member?(filter, x)`. Not confirmed, see open questions |
+| Sketch cores take integer hashes; hashing happens once, in `Probably.Hash` | Lynx laws cannot range over arbitrary functions. This way the core does not depend on the hash |
+| 58-bit hash from two `:erlang.phash2` calls | One call gives at most 32 bits. 58 bits stays a small integer on the BEAM, and Lynx models `phash2` exactly |
+| Keep floats out of anything a law must cover | Lynx has no `:math.log`, and models `:math.pow` only in special cases. It does model `sqrt`, `floor` and `ceil` |
+| HLL uses Ertl's improved estimator | No bias tables, no `log`, no switch between small and large counts |
+| HLL registers are one byte each, in a binary | Constant-time reads, cheap merges and simple proofs. Costs 16 KB at precision 14 instead of 12 KB |
+| `Ecto.ParameterizedType` rather than `Ecto.Type` | Precision differs per field |
+| `cast` accepts sketch structs only, never bytes | Cast input comes from outside, so bytes would let a form submission forge a sketch |
+| Ecto is optional | The core stays free of dependencies |
+
+## What exists
+
+| File | What it does |
+|---|---|
+| `lib/probably/hash.ex` | Any term to a 58-bit integer |
+| `lib/probably/hll.ex` | HyperLogLog: `new`, `add`, `add_all`, `add_hash`, `merge`, `estimate`, `valid?`, plus `Collectable` and `Inspect` |
+| `lib/probably/codec.ex` | Versioned binary format with a checksum |
+| `lib/probably/ecto.ex` | Ecto type, and `merge/5` with a row lock and optional create-if-missing |
+| `test/laws/hll_test.exs` | The 12 laws and their proofs |
+| `test/laws/hll/postlude/*.lean` | The lemmas behind them |
+| `test/probably/*_test.exs` | Accuracy, format and PostgreSQL concurrency tests |
+
+### Evidence so far
+
+- All 12 laws verify in about 13 seconds. Lean's own kernel and its two bundled independent
+  checkers accept them.
+- Eight deliberate bugs in the merge, register update, rank, checksum and decoder were each
+  rejected.
+- 200 merges into one PostgreSQL row, 20 at a time, lose nothing. Without the lock, the
+  concurrency tests failed on three runs out of three.
+- Rough timings at precision 14, on a two-core cloud machine: merge 0.4 ms, estimate 0.7 ms,
+  encode 0.01 ms, decode 0.04 ms, and under 1 µs per item added in batches of 1,000 or more.
+- A precision-14 sketch is 16,396 bytes. PostgreSQL compressed it to 0.5 KB for 100 items and
+  9.6 KB for a million.
+
+### Known gaps
+
+- [ ] Only run on Elixir 1.20.5, OTP 29.1.2 and PostgreSQL 16. `mix.exs` claims `~> 1.18`.
+- [ ] Tested against GitHub releases because Hex was unreachable. Run `mix deps.get` first and
+      confirm that the versions in `mix.exs` resolve.
+- [ ] No CI, no license, no benchmarks, no published docs.
+- [ ] The laws cover `add/2` and `add_all/2`, not the `Collectable` path around them.
+- [ ] `estimate/1` is tested only. Its loops over floats have no termination proof.
+- [ ] `Probably.Ecto` is not supported inside embeds, because raw bytes are not valid JSON.
+- [ ] `Probably.Ecto.merge/5` is untested on MySQL, where `:conflict_target` cannot work.
+
+## Rules worth keeping
+
+1. **Say "proven" only for what a law states.** Accuracy ("HLL is within 1%") is a claim about
+   random hashes. Test it statistically and never call it verified. The same goes for anything
+   the database does. "Verified codec" is true; "verified persistence" is not.
+2. **Never change what a stored byte means.** Add a format version and keep decoding the old one.
+   The golden test in `hll_test.exs` guards this. ExDataSketch 0.10.1 changed its UltraLogLog
+   format, and older sketches had to be rebuilt.
+3. **Never load, change and save a stored sketch.** Two processes doing it lose items. In a Bloom
+   filter that means false negatives, the one thing it promises not to have.
+4. **Check that proofs can fail.** Break the code on purpose for each new structure.
+5. **Know which merges can be retried.** HLL, Bloom and MinHash merges are idempotent. Count-Min
+   merges are not, so a retried job counts twice. Document it on each structure.
+
+## The families
+
+Categories are defined by the question they answer. The fit column estimates how well Lynx suits
+each one. Only HLL has been tried.
+
+| Family | Question | Algorithms | Fit for proofs |
+|---|---|---|---|
+| Membership | Have I seen X? | Bloom, counting Bloom, cuckoo, quotient, xor, binary fuse, ribbon | Good for Bloom, hard for cuckoo |
+| Cardinality | How many distinct items? | HLL (done), UltraLogLog, CPC, KMV, Theta | Strong |
+| Frequency and heavy hitters | How often, and what is in the top K? | Count-Min, Count Sketch, SpaceSaving, Misra-Gries, HeavyKeeper, Morris | Strong to best |
+| Quantiles | What is the p99? | KLL, REQ, t-digest, DDSketch, GK | Poor for t-digest and DDSketch, which rely on floats |
+| Similarity | How alike are two things? | MinHash, SimHash, LSH | Strong |
+| Sampling | What is a fair subset? | Reservoir, weighted reservoir, VarOpt | Partial: size and membership, not uniformity |
+| Set reconciliation | What differs between two sets? | IBLT, PinSketch | Not assessed |
+| Vector and matrix | Can I shrink this and keep distances? | AMS, Johnson-Lindenstrauss, Frequent Directions | Not assessed. Niche, and float-heavy |
+
+Sliding windows and time decay are modifiers that apply across families. Skip lists and treaps
+are out of scope: their answers are exact, and only their running time is random.
+
+## Next steps
+
+### 0. Housekeeping
+
+- [ ] `mix deps.get`, then run the full suite on your machine (commands below).
+- [ ] Choose a license and settle the name.
+- [ ] Add CI: fast tests on Elixir 1.18, 1.19 and 1.20, laws on one version, and PostgreSQL as a
+      service.
+
+### 1. Bloom filter
+
+It is what most people will come for. Lynx has a [Bloom filter
+example](https://github.com/josevalim/lynx/blob/main/examples/bloom_filter.exs) to learn from. It
+is in the repository but not in the Hex package. It keeps all its bits in one integer, so every
+insert copies the whole filter: fine for a proof, not for production.
+
+- [ ] **Choose a representation by measuring.** A filter for a million items at 1% error is about
+      1.2 MB, too much to copy per insert. Candidates are a map or `:array` of small binary
+      blocks, or a blocked filter where each item touches one block. Lynx's
+      `examples/otp/array.exs` already proves laws about OTP's `:array`.
+- [ ] **Derive the k positions from one 58-bit hash** by double hashing, so `Probably.Hash` stays
+      the only hash.
+- [ ] **Compute the size from items and error rate outside the laws**, since it needs `:math.log`.
+      State the laws over the number of bits and hashes.
+- [ ] **Laws:** no false negatives; adding keeps earlier members; merging equals adding both
+      lists; merge commutes, associates and is idempotent; the fast version agrees with a simple
+      one; encoding round trips; decoding never raises.
+- [ ] **Test, do not prove,** the false positive rate.
+- [ ] Give it sketch number 2 in the format, with its own parameters.
+
+### 2. Make room for more than one sketch
+
+The second sketch is the time to do this, not before.
+
+- [ ] Add a behaviour for what sketches share: merge, encode, decode, valid. One behaviour for
+      every operation will not fit, since a static filter has no `add`, for example.
+- [ ] `Probably.Codec` and `Probably.Ecto` name `Probably.HLL` directly. Dispatch on the sketch
+      number with ordinary function clauses rather than `module.decode(...)`, because dynamic
+      calls put the code at a harder level in Lynx.
+- [ ] `Probably.Ecto` options become specific to each sketch.
+- [ ] Move the Lean lemmas that mention no sketch into a shared directory loaded with `prelude`:
+      `bin`, `byte_segment`, `matchTail_bin`, `bin_segment`, `part_returns`, `bsl_one`, `field`,
+      `segment`, `match_natural` and `bits_bin`. A prelude cannot import translated modules, and
+      these do not need to.
+
+### 3. The rest of the first release
+
+- [ ] **Count-Min.** Never undercounts. Decide what happens when a counter is full, and state it
+      in the law.
+- [ ] **MinHash.** Close to HLL: a minimum per slot instead of a maximum, so most of the `join`
+      lemmas carry over in shape.
+- [ ] **SpaceSaving or Misra-Gries.** Deterministic, so the *entire* error bound could be proven.
+      Probably the most impressive claim available.
+
+### Later
+
+- KLL, reservoir sampling, IBLT, cuckoo and binary fuse filters.
+- An `:atomics` backend for concurrent writers. Lynx models atomics and explores interleavings,
+  so a lock-free filter could be proven safe. Never store one directly: it changes in place, so
+  Ecto compares a reference with itself and skips the update. Convert it to an immutable sketch
+  first.
+- Reading and writing the format of PostgreSQL's `hll` extension, for unions in SQL. Out of scope
+  for now, by decision.
+
+## Working with Lynx
+
+Lynx 0.4.0 is weeks old, and both 0.3.0 and 0.4.0 list breaking changes. Keep it pinned to
+`~> 0.4.0`.
+
+### Setup
+
+Install [Elan](https://github.com/leanprover/elan), which reads `lean-toolchain`. The first
+`mix test` compiles Lynx's Lean code, which took about seven minutes. `mix help Lynx` prints a
+full guide.
+
+```console
+mix test --exclude laws                      # fast tests
+mix test --only laws                         # proofs
+LYNX_CACHE=0 LYNX_DEBUG=lean mix test --only laws   # with timings, and the Lean source in tmp/
+DATABASE_URL=ecto://postgres:postgres@localhost/probably_test mix test   # everything
+```
+
+### Iterating on a proof
+
+Running a whole group for each attempt is slow. Export it once, then check one file in seconds:
+
+```console
+LYNX_DEBUG=olean mix test --only laws
+cd tmp/Probably.HLLLawsTest/laws-HyperLogLog
+LEAN_PATH=$PWD:../../../deps/lynx/Lean/.lake/build/lib/lean \
+  ELAN_TOOLCHAIN=$(cat ../../../lean-toolchain) lean Scratch.lean
+```
+
+Start every law with `proof: ~LEAN"sorry"`. Lynx rejects it, but writes out the translated code,
+which is what the proof has to be about.
+
+### How the HLL proofs are layered
+
+1. **Plain lists.** `join` is the byte-wise maximum. Prove it commutative, associative and
+   idempotent, with nothing about Elixir involved.
+2. **One lemma per function**, named `*_returns`: what the translated function returns, in terms
+   of those lists.
+3. **`add_all_returns`:** adding a list joins the registers with registers that depend on the
+   list alone. Sharding and order independence follow almost for free.
+4. **Laws** are then a few lines each.
+
+### Lessons learned
+
+- **State laws over structs you build**, such as `sketch(p, registers)`, rather than any valid
+  term. A struct with a stray extra key passes `valid?` but is not `===` to its round trip.
+- **Recurse over lists in code the laws reach.** `Enum` goes through a protocol and reaches every
+  implementation of it. `Collectable` covers other enumerables.
+- **`raise ArgumentError` pulls in much of the standard library.** Use
+  `cutoff &ArgumentError.exception/1` when the laws never reach it.
+- **Loops that count down need** `termination_suffix &Mod.fun/n, ~LEAN"partial_fixpoint"`. Loops
+  over binaries and lists did not.
+- **Chained function clauses blow up when expanded.** The `clauses` tactic in `CodecLemmas.lean`
+  steps through them one at a time.
+- **Use `:binary.at/2` and `binary_part/3` with variable offsets.** Elixir 1.20 warns about a
+  size variable in a pattern unless it is pinned, and these avoid the question.
+- **Proofs follow the compiled code.** A harmless refactor, or a new Elixir or OTP release, can
+  break one.
+
+## Prior art
+
+| Library | Notes |
+|---|---|
+| [ExDataSketch](https://github.com/thanos/ex_data_sketch) 0.10.2 | The broadest: 15 algorithms, optional Rust. Its Ecto support is a key-value table with locked merges, not a field type. No Lynx in its source. MinHash and VarOpt are planned |
+| [Approx](https://hex.pm/packages/approx) 0.1.0 | Pure Elixir, smaller. Includes MinHash and reservoir sampling |
+| [Fate](https://hex.pm/packages/fate) 0.1.0 | Bloom, cuckoo and HLL on `:atomics` |
+| [Prolly](https://github.com/ckampfe/prolly) | Bloom, Count-Min, HLL and KMV, written for readability |
+| [Apache DataSketches](https://datasketches.apache.org) | The reference implementation for many of these, in Java, C++ and Python |
+| [Ceramist](https://github.com/certichain/ceramist) | Bloom, counting, quotient and blocked filters verified in Coq, including false positive rates |
+
+## Open questions
+
+- **Name.** `probably` looked unclaimed on Hex, but that was not confirmed. Run
+  `mix hex.info probably`. `roughly` was the runner-up.
+- **License.** Lynx is Apache-2.0 and ExDataSketch is MIT.
+- **Oldest supported Elixir.** Lynx needs 1.18, but only for tests.
+- **One package or two?** Ecto support could move to `probably_ecto` if the optional dependency
+  becomes awkward.
