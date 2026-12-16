@@ -8,7 +8,8 @@ defmodule Probably.MixProject do
       elixir: "~> 1.18",
       elixirc_paths: elixirc_paths(Mix.env()),
       deps: deps(),
-      description: "Probabilistic data structures in pure Elixir, with proofs"
+      description: "Probabilistic data structures in pure Elixir, with proofs",
+      package: [licenses: ["MIT"]]
     ]
   end
 

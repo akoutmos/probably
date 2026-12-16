@@ -68,3 +68,7 @@ mix test --exclude laws        # fast tests
 mix test --only laws           # proofs
 DATABASE_URL=ecto://postgres:postgres@localhost/probably_test mix test   # everything
 ```
+
+## License
+
+MIT. See [LICENSE](LICENSE).

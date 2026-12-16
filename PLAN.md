@@ -70,7 +70,7 @@ Made while building, and open to change:
 - [ ] Only run on Elixir 1.20.5, OTP 29.1.2 and PostgreSQL 16. `mix.exs` claims `~> 1.18`.
 - [ ] Tested against GitHub releases because Hex was unreachable. Run `mix deps.get` first and
       confirm that the versions in `mix.exs` resolve.
-- [ ] No CI, no license, no benchmarks, no published docs.
+- [ ] No CI, no benchmarks, no published docs.
 - [ ] The laws cover `add/2` and `add_all/2`, not the `Collectable` path around them.
 - [ ] `estimate/1` is tested only. Its loops over floats have no termination proof.
 - [ ] `Probably.Ecto` is not supported inside embeds, because raw bytes are not valid JSON.
@@ -114,7 +114,8 @@ are out of scope: their answers are exact, and only their running time is random
 ### 0. Housekeeping
 
 - [ ] `mix deps.get`, then run the full suite on your machine (commands below).
-- [ ] Choose a license and settle the name.
+- [x] Choose a license: MIT, decided 2026-12-16.
+- [ ] Settle the name.
 - [ ] Add CI: fast tests on Elixir 1.18, 1.19 and 1.20, laws on one version, and PostgreSQL as a
       service.
 
@@ -247,7 +248,6 @@ which is what the proof has to be about.
 
 - **Name.** `probably` looked unclaimed on Hex, but that was not confirmed. Run
   `mix hex.info probably`. `roughly` was the runner-up.
-- **License.** Lynx is Apache-2.0 and ExDataSketch is MIT.
 - **Oldest supported Elixir.** Lynx needs 1.18, but only for tests.
 - **One package or two?** Ecto support could move to `probably_ecto` if the optional dependency
   becomes awkward.
