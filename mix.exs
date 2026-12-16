@@ -24,7 +24,8 @@ defmodule Probably.MixProject do
 
       # Lynx makes breaking changes between minor versions, so pin the minor.
       {:lynx, "~> 0.4.0", only: :test},
-      {:ecto_sql, "~> 3.13", only: :test},
+      # In dev too, because .formatter.exs imports its rules.
+      {:ecto_sql, "~> 3.13", only: [:dev, :test]},
       {:postgrex, "~> 0.20", only: :test}
     ]
   end
