@@ -233,12 +233,14 @@ defmodule Probably.CountMin do
 
   # The counters of a sketch, row by row, for `Probably.Codec`.
   @doc false
+  @spec to_bytes(t()) :: binary()
   def to_bytes(%CountMin{width: width, depth: depth, tree: tree}) when is_size(width, depth),
     do: Blocks.to_bytes(tree, div(width, @block_words) * depth)
 
   # The sketch that `to_bytes/1` wrote, where `across` is the number of blocks in
   # a row. There must be 112 bytes for each block.
   @doc false
+  @spec from_bytes(pos_integer(), 1..32, binary()) :: t()
   def from_bytes(across, depth, bytes) do
     %CountMin{
       width: across * @block_words,

@@ -176,11 +176,13 @@ defmodule Probably.MinHash do
 
   # The slots of a sketch in order, for `Probably.Codec`.
   @doc false
+  @spec to_bytes(t()) :: binary()
   def to_bytes(%MinHash{slots: slots, tree: tree}) when is_slots(slots),
     do: Blocks.to_bytes(tree, div(slots, @block_words))
 
   # The sketch that `to_bytes/1` wrote. There must be 112 bytes for each block.
   @doc false
+  @spec from_bytes(pos_integer(), binary()) :: t()
   def from_bytes(blocks, bytes),
     do: %MinHash{slots: blocks * @block_words, tree: Blocks.from_bytes(bytes, blocks)}
 

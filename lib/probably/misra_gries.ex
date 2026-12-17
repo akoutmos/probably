@@ -256,6 +256,7 @@ defmodule Probably.MisraGries do
   # The sketch as bytes, for `Probably.Codec`, which documents them. Entries are
   # sorted, so equal sketches have equal bytes.
   @doc false
+  @spec to_bytes(t()) :: binary()
   def to_bytes(%MisraGries{size: size, counts: counts, total: total, error: error}) do
     write(:lists.sort(:maps.to_list(counts)), <<size::16, total::64, error::64>>)
   end
@@ -270,6 +271,7 @@ defmodule Probably.MisraGries do
 
   # The sketch that `to_bytes/1` wrote, or `:error`.
   @doc false
+  @spec from_bytes(binary()) :: {:ok, t()} | :error
   def from_bytes(<<size::16, total::64, error::64, entries::binary>>) do
     case read(entries, []) do
       :error -> :error

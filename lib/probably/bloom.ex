@@ -214,11 +214,13 @@ defmodule Probably.Bloom do
 
   # The bits of a filter, block by block, for `Probably.Codec`.
   @doc false
+  @spec to_bytes(t()) :: binary()
   def to_bytes(%Bloom{blocks: blocks, tree: tree}) when is_integer(blocks),
     do: Blocks.to_bytes(tree, blocks)
 
   # The filter that `to_bytes/1` wrote. There must be 112 bytes for each block.
   @doc false
+  @spec from_bytes(pos_integer(), 1..32, binary()) :: t()
   def from_bytes(blocks, hashes, bytes) when is_size(blocks, hashes) do
     %Bloom{blocks: blocks, hashes: hashes, tree: Blocks.from_bytes(bytes, blocks)}
   end

@@ -1,8 +1,10 @@
 defmodule Probably.TestRepo do
+  @moduledoc false
   use Ecto.Repo, otp_app: :probably, adapter: Ecto.Adapters.Postgres
 end
 
 defmodule Probably.DailyStats do
+  @moduledoc false
   use Ecto.Schema
 
   schema "daily_stats" do
@@ -17,6 +19,7 @@ defmodule Probably.DailyStats do
 end
 
 defmodule Probably.CreateDailyStats do
+  @moduledoc false
   use Ecto.Migration
 
   def change do
@@ -32,6 +35,7 @@ end
 
 # Migrations of their own, as there are test databases from before these sketches.
 defmodule Probably.AddSeenEvents do
+  @moduledoc false
   use Ecto.Migration
 
   def change do
@@ -42,6 +46,7 @@ defmodule Probably.AddSeenEvents do
 end
 
 defmodule Probably.AddPageViews do
+  @moduledoc false
   use Ecto.Migration
 
   def change do
@@ -52,6 +57,7 @@ defmodule Probably.AddPageViews do
 end
 
 defmodule Probably.AddBuyers do
+  @moduledoc false
   use Ecto.Migration
 
   def change do
@@ -62,6 +68,7 @@ defmodule Probably.AddBuyers do
 end
 
 defmodule Probably.AddTopPages do
+  @moduledoc false
   use Ecto.Migration
 
   def change do

@@ -24,12 +24,19 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
       - name: Set up Elixir
+        id: beam
         uses: erlef/setup-beam@v1
         with:
           version-file: .tool-versions
           version-type: strict
       - name: Install dependencies
         run: mix deps.get --check-locked
+      - name: Restore PLT cache
+        uses: actions/cache@v6
+        with:
+          path: priv/plts
+          key: plt-${{ steps.beam.outputs.otp-version }}-${{ steps.beam.outputs.elixir-version }}-${{ hashFiles('mix.lock') }}
+          restore-keys: plt-${{ steps.beam.outputs.otp-version }}-${{ steps.beam.outputs.elixir-version }}-
       - name: Mix Formatter
         run: mix format --check-formatted
       - name: Check for unused dependencies in mix.lock
@@ -41,6 +48,14 @@ jobs:
         env:
           MIX_ENV: prod
         run: mix compile --no-optional-deps --warnings-as-errors
+      - name: Credo strict checks
+        run: mix credo --strict
+      - name: Doctor documentation checks
+        run: mix doctor
+      - name: Dialyzer
+        run: mix dialyzer --format github
+      - name: Docs build without warnings
+        run: mix docs --warnings-as-errors
 
   unit_test:
     name: Tests (Elixir ${{ matrix.version.elixir }}, OTP ${{ matrix.version.otp }})

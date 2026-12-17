@@ -26,9 +26,20 @@ defmodule Probably.Blocks do
 
   defguard is_blocks(blocks) when is_integer(blocks) and blocks >= 1 and blocks <= @max_blocks
 
+  @doc "The number of bits in a word."
+  @spec word_bits() :: pos_integer()
   def word_bits, do: @word_bits
+
+  @doc "The number of words in a block."
+  @spec block_words() :: pos_integer()
   def block_words, do: @block_words
+
+  @doc "The largest word."
+  @spec max_word() :: pos_integer()
   def max_word, do: @max_word
+
+  @doc "The most blocks a tree can have."
+  @spec max_blocks() :: pos_integer()
   def max_blocks, do: @max_blocks
 
   @doc "Blocks of zeros."
