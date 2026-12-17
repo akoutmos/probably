@@ -4,8 +4,6 @@ defmodule Probably.EctoTest do
   alias Ecto.Changeset
   alias Probably.{Bloom, Codec, CountMin, DailyStats, HLL, MinHash, MisraGries}
 
-  defp init(opts), do: Probably.Ecto.init(opts)
-
   defp cast(field, value),
     do: Changeset.cast(%DailyStats{}, %{field => value}, [field])
 
@@ -19,53 +17,51 @@ defmodule Probably.EctoTest do
 
   describe "options" do
     test "are checked when the schema compiles" do
-      for {message, opts} <- [
-            {~r/requires the :sketch option/, []},
-            {~r/to be Probably.HLL, .* or Probably.MisraGries, got: Map/, [sketch: Map]},
-            {~r/:precision in 4..16/, [sketch: HLL, precision: 30]},
-            {~r/:items to be the number of items/, [sketch: Bloom]},
-            {~r/:items to be the number of items/, [sketch: Bloom, items: 0]},
-            {~r/:error_rate between/, [sketch: Bloom, items: 10, error_rate: 1]},
-            {~r/:error_rate between/, [sketch: Bloom, items: 10, error_rate: "0.1"]},
-            {~r/:error between/, [sketch: CountMin, error: 1]},
-            {~r/:error between/, [sketch: CountMin, error: nil]},
-            {~r/:confidence between/, [sketch: CountMin, confidence: 1]},
-            {~r/:slots in 1..65_536/, [sketch: MinHash, slots: 0]},
-            {~r/:slots in 1..65_536/, [sketch: MinHash, slots: 65_537]},
-            {~r/:slots in 1..65_536/, [sketch: MinHash, slots: nil]},
-            {~r/:size in 1..65_535/, [sketch: MisraGries, size: 0]},
-            {~r/:size in 1..65_535/, [sketch: MisraGries, size: "100"]},
-            {~r/is too large/, [sketch: Bloom, items: 10 ** 12]}
+      for {message, type, opts} <- [
+            {~r/:precision in 4..16/, HLL.Ecto, precision: 30},
+            {~r/:items to be the number of items/, Bloom.Ecto, []},
+            {~r/:items to be the number of items/, Bloom.Ecto, items: 0},
+            {~r/:error_rate between/, Bloom.Ecto, items: 10, error_rate: 1},
+            {~r/:error_rate between/, Bloom.Ecto, items: 10, error_rate: "0.1"},
+            {~r/:error between/, CountMin.Ecto, error: 1},
+            {~r/:error between/, CountMin.Ecto, error: nil},
+            {~r/:confidence between/, CountMin.Ecto, confidence: 1},
+            {~r/:slots in 1..65_536/, MinHash.Ecto, slots: 0},
+            {~r/:slots in 1..65_536/, MinHash.Ecto, slots: 65_537},
+            {~r/:slots in 1..65_536/, MinHash.Ecto, slots: nil},
+            {~r/:size in 1..65_535/, MisraGries.Ecto, size: 0},
+            {~r/:size in 1..65_535/, MisraGries.Ecto, size: "100"},
+            {~r/is too large/, Bloom.Ecto, items: 10 ** 12}
           ] do
-        assert_raise ArgumentError, message, fn -> init(opts) end
+        assert_raise ArgumentError, message, fn -> type.init(opts) end
       end
     end
 
     test "default to those of new" do
-      assert init(sketch: HLL).precision == HLL.new().precision
+      assert HLL.Ecto.init([]).precision == HLL.new().precision
 
       %Bloom{blocks: blocks, hashes: hashes} = Bloom.new(1_000)
-      assert %{blocks: ^blocks, hashes: ^hashes} = init(sketch: Bloom, items: 1_000)
+      assert %{blocks: ^blocks, hashes: ^hashes} = Bloom.Ecto.init(items: 1_000)
 
       %CountMin{width: width, depth: depth} = CountMin.new()
-      assert %{width: ^width, depth: ^depth} = init(sketch: CountMin)
+      assert %{width: ^width, depth: ^depth} = CountMin.Ecto.init([])
 
-      assert init(sketch: MinHash).slots == MinHash.new().slots
-      assert init(sketch: MisraGries).size == MisraGries.new().size
+      assert MinHash.Ecto.init([]).slots == MinHash.new().slots
+      assert MisraGries.Ecto.init([]).size == MisraGries.new().size
     end
 
     test "give the sizes that new/2 does" do
       %Bloom{blocks: blocks, hashes: hashes} = Bloom.new(1_000, 0.001)
 
       assert %{blocks: ^blocks, hashes: ^hashes} =
-               init(sketch: Bloom, items: 1_000, error_rate: 0.001)
+               Bloom.Ecto.init(items: 1_000, error_rate: 0.001)
 
       %CountMin{width: width, depth: depth} = CountMin.new(0.1, 0.9)
 
       assert %{width: ^width, depth: ^depth} =
-               init(sketch: CountMin, error: 0.1, confidence: 0.9)
+               CountMin.Ecto.init(error: 0.1, confidence: 0.9)
 
-      assert init(sketch: MinHash, slots: 100).slots == MinHash.new(100).slots
+      assert MinHash.Ecto.init(slots: 100).slots == MinHash.new(100).slots
     end
   end
 
@@ -128,32 +124,35 @@ defmodule Probably.EctoTest do
 
   test "columns hold one kind of sketch" do
     columns = [
-      {HLL.new(), init(sketch: HLL)},
-      {Bloom.new(10), init(sketch: Bloom, items: 10)},
-      {CountMin.new(), init(sketch: CountMin)},
-      {MinHash.new(), init(sketch: MinHash)},
-      {MisraGries.new(), init(sketch: MisraGries)}
+      {HLL.new(), HLL.Ecto, []},
+      {Bloom.new(10), Bloom.Ecto, items: 10},
+      {CountMin.new(), CountMin.Ecto, []},
+      {MinHash.new(), MinHash.Ecto, []},
+      {MisraGries.new(), MisraGries.Ecto, []}
     ]
 
-    for {sketch, params} <- columns, {other, _} <- columns, sketch != other do
-      assert {:ok, column} = Probably.Ecto.dump(sketch, nil, params)
-      assert {:ok, ^sketch} = Probably.Ecto.load(column, nil, params)
+    for {sketch, type, opts} <- columns, {other, _, _} <- columns, sketch != other do
+      params = type.init(opts)
+      assert type.type(params) == :binary
+      assert {:ok, column} = type.dump(sketch, nil, params)
+      assert {:ok, ^sketch} = type.load(column, nil, params)
 
-      assert Probably.Ecto.dump(other, nil, params) == :error
-      assert Probably.Ecto.load(Codec.encode(other), nil, params) == :error
+      assert type.dump(other, nil, params) == :error
+      assert type.load(Codec.encode(other), nil, params) == :error
     end
   end
 
   test "sketches of another size still load and save" do
-    for {sketch, params} <- [
-          {HLL.new(10), init(sketch: HLL)},
-          {Bloom.new(10_000), init(sketch: Bloom, items: 10)},
-          {CountMin.new(0.1), init(sketch: CountMin)},
-          {MinHash.new(64), init(sketch: MinHash)},
-          {MisraGries.new(5), init(sketch: MisraGries)}
+    for {sketch, type, opts} <- [
+          {HLL.new(10), HLL.Ecto, []},
+          {Bloom.new(10_000), Bloom.Ecto, items: 10},
+          {CountMin.new(0.1), CountMin.Ecto, []},
+          {MinHash.new(64), MinHash.Ecto, []},
+          {MisraGries.new(5), MisraGries.Ecto, []}
         ] do
-      assert {:ok, column} = Probably.Ecto.dump(sketch, nil, params)
-      assert Probably.Ecto.load(column, nil, params) == {:ok, sketch}
+      params = type.init(opts)
+      assert {:ok, column} = type.dump(sketch, nil, params)
+      assert type.load(column, nil, params) == {:ok, sketch}
     end
   end
 end
@@ -278,12 +277,22 @@ defmodule Probably.EctoStorageTest do
     end
   end
 
+  test "merge needs a sketch", %{field: field, insert: insert} do
+    row = insert.(nil)
+
+    for other <- [nil, "text", %{}, ~D[2026-12-16]] do
+      assert_raise ArgumentError, ~r/expected a sketch, got: /, fn ->
+        Probably.Ecto.merge(TestRepo, row, field, other)
+      end
+    end
+  end
+
   test "merge needs a field for that sketch", %{field: field, empty: empty, insert: insert} do
     row = insert.(nil)
     wrong = if field == :visitors, do: Bloom.new(10_000), else: HLL.new(12)
 
     for {field, sketch} <- [{field, wrong}, {:day, empty}, {:nope, empty}] do
-      assert_raise ArgumentError, ~r/to be a Probably.Ecto field with/, fn ->
+      assert_raise ArgumentError, ~r/to be a field of type Probably\.\w+\.Ecto/, fn ->
         Probably.Ecto.merge(TestRepo, row, field, sketch)
       end
     end

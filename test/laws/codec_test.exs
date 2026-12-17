@@ -28,14 +28,26 @@ defmodule Probably.CodecLawsTest do
     end
   end
 
-  # All that loading and dumping look at is which sketch the options name.
+  # Loading and dumping ignore the options of the field.
+  defp dump(HLL, sketch), do: HLL.Ecto.dump(sketch, nil, nil)
+  defp dump(Bloom, sketch), do: Bloom.Ecto.dump(sketch, nil, nil)
+  defp dump(CountMin, sketch), do: CountMin.Ecto.dump(sketch, nil, nil)
+  defp dump(MinHash, sketch), do: MinHash.Ecto.dump(sketch, nil, nil)
+  defp dump(MisraGries, sketch), do: MisraGries.Ecto.dump(sketch, nil, nil)
+
+  defp load(HLL, column), do: HLL.Ecto.load(column, nil, nil)
+  defp load(Bloom, column), do: Bloom.Ecto.load(column, nil, nil)
+  defp load(CountMin, column), do: CountMin.Ecto.load(column, nil, nil)
+  defp load(MinHash, column), do: MinHash.Ecto.load(column, nil, nil)
+  defp load(MisraGries, column), do: MisraGries.Ecto.load(column, nil, nil)
+
   defp loads_what_it_dumped?(kind, sketch) do
-    {:ok, column} = Probably.Ecto.dump(sketch, nil, %{sketch: kind})
-    Probably.Ecto.load(column, nil, %{sketch: kind}) === {:ok, sketch}
+    {:ok, column} = dump(kind, sketch)
+    load(kind, column) === {:ok, sketch}
   end
 
   defp loads_safely?(kind, column) do
-    case Probably.Ecto.load(column, nil, %{sketch: kind}) do
+    case load(kind, column) do
       {:ok, nil} -> column === nil
       {:ok, %^kind{} = sketch} -> valid?(sketch)
       :error -> true
@@ -164,8 +176,8 @@ defmodule Probably.CodecLawsTest do
       obtain ⟨n, bytes, rfl, rfl, good⟩ := HLLProof.good_of_valid requires
       obtain ⟨sum, summed, bound⟩ := CodecProof.checksum_returns (HLLProof.tag n) (HLLProof.bin bytes)
       simp [«ecto_hll_round_trips:ensures/2», «loads_what_it_dumped?/2», hll_eq,
-        EctoProof.dump_hll (HLLProof.encode_returns summed),
-        EctoProof.load_hll good bound summed]
+        dump_hll_eq, load_hll_eq, EctoProof.dump_hll (HLLProof.encode_returns summed),
+        EctoProof.load_hll (EctoProof.bits_some _) (HLLProof.decode_fields good bound summed)]
       """
 
     law ecto_bloom_round_trips(blocks, hashes, tree),
@@ -178,8 +190,9 @@ defmodule Probably.CodecLawsTest do
       obtain ⟨sum, summed, bound⟩ := CodecProof.checksum_returns (BloomProof.tag k)
         (Lynx.Term.Bitstring.ofBits (BlocksProof.blockBits w 0 n))
       simp [«ecto_bloom_round_trips:ensures/3», «loads_what_it_dumped?/2», bloom_eq,
-        EctoProof.dump_bloom (BloomProof.encode_returns size summed),
-        EctoProof.load_bloom size good bound summed]
+        dump_bloom_eq, load_bloom_eq, EctoProof.dump_bloom (BloomProof.encode_returns size summed),
+        EctoProof.load_bloom (EctoProof.bits_some _)
+          (BloomProof.decode_fields size good bound summed)]
       """
 
     law ecto_count_min_round_trips(width, depth, tree),
@@ -192,8 +205,10 @@ defmodule Probably.CodecLawsTest do
       obtain ⟨sum, summed, bound⟩ := CodecProof.checksum_returns (CountMinProof.tag d)
         (Lynx.Term.Bitstring.ofBits (BlocksProof.blockBits w 0 (a * d)))
       simp [-Int.natCast_mul, «ecto_count_min_round_trips:ensures/3», «loads_what_it_dumped?/2», count_min_eq,
+        dump_count_min_eq, load_count_min_eq,
         EctoProof.dump_count_min (CountMinProof.encode_returns size summed),
-        EctoProof.load_count_min size good bound summed]
+        EctoProof.load_count_min (EctoProof.bits_some _)
+          (CountMinProof.decode_fields size good bound summed)]
       """
 
     law ecto_min_hash_round_trips(slots, tree),
@@ -206,9 +221,10 @@ defmodule Probably.CodecLawsTest do
       obtain ⟨sum, summed, bound⟩ := CodecProof.checksum_returns MinHashProof.tag
         (Lynx.Term.Bitstring.ofBits (BlocksProof.blockBits w 0 a))
       simp [-Int.natCast_mul, «ecto_min_hash_round_trips:ensures/2», «loads_what_it_dumped?/2»,
-        min_hash_eq,
+        min_hash_eq, dump_min_hash_eq, load_min_hash_eq,
         EctoProof.dump_min_hash (MinHashProof.encode_returns size summed),
-        EctoProof.load_min_hash size good bound summed]
+        EctoProof.load_min_hash (EctoProof.bits_some _)
+          (MinHashProof.decode_fields size good bound summed)]
       """
 
     law ecto_misra_gries_round_trips(size, counts, total, error),
@@ -221,14 +237,21 @@ defmodule Probably.CodecLawsTest do
         MisraGriesProof.good_of_valid canonical_counts requires
       obtain ⟨encoded, fs, perm, encodes, decodes, some⟩ := MisraGriesProof.round_trip good
       unfold «ecto_misra_gries_round_trips:ensures/4» «loads_what_it_dumped?/2»
-      simp only [misra_gries_eq, BlocksProof.ok_bind, pure, Except.pure,
-        EctoProof.dump_misra_gries encodes, EctoProof.load_misra_gries some decodes]
+      simp only [misra_gries_eq, BlocksProof.ok_bind, dump_misra_gries_eq,
+        load_misra_gries_eq, EctoProof.dump_misra_gries encodes,
+        EctoProof.load_misra_gries some decodes]
       exact found_equal good.distinct perm
       """
 
     # Whatever the column holds, and whichever sketch it is meant for.
-    law ecto_load_never_raises(kind, column),
-      ensures: loads_safely?(kind, column),
-      proof: ~LEAN"exact loads_safely _ _"
+    law ecto_load_never_raises(column),
+      ensures:
+        loads_safely?(HLL, column) and loads_safely?(Bloom, column) and
+          loads_safely?(CountMin, column) and loads_safely?(MinHash, column) and
+          loads_safely?(MisraGries, column),
+      proof: ~LEAN"""
+      simp [«ecto_load_never_raises:ensures/1», loads_safely_hll, loads_safely_bloom,
+        loads_safely_count_min, loads_safely_min_hash, loads_safely_misra_gries]
+      """
   end
 end

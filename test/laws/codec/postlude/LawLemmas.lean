@@ -71,19 +71,96 @@ theorem valid_misra_gries {size total error : Nat} {es : EntriesProof.Entries}
   unfold «valid?/1»
   simp [Term.getMapKeys, MisraGriesProof.valid_of_good good]
 
-theorem loads_safely (kind column : Term) :
-    «loads_safely?/2» kind column = .ok Term.true := by
+/-! The helpers for columns call the Ecto type of a sketch. -/
+
+theorem dump_hll_eq (sketch : Term) :
+    «dump/2» (.atom "Elixir.Probably.HLL") sketch =
+      Elixir.Probably.HLL.Ecto.«dump/3» sketch (.atom "nil") (.atom "nil") := rfl
+
+theorem load_hll_eq (column : Term) :
+    «load/2» (.atom "Elixir.Probably.HLL") column =
+      Elixir.Probably.HLL.Ecto.«load/3» column (.atom "nil") (.atom "nil") := rfl
+
+theorem dump_bloom_eq (sketch : Term) :
+    «dump/2» (.atom "Elixir.Probably.Bloom") sketch =
+      Elixir.Probably.Bloom.Ecto.«dump/3» sketch (.atom "nil") (.atom "nil") := rfl
+
+theorem load_bloom_eq (column : Term) :
+    «load/2» (.atom "Elixir.Probably.Bloom") column =
+      Elixir.Probably.Bloom.Ecto.«load/3» column (.atom "nil") (.atom "nil") := rfl
+
+theorem dump_count_min_eq (sketch : Term) :
+    «dump/2» (.atom "Elixir.Probably.CountMin") sketch =
+      Elixir.Probably.CountMin.Ecto.«dump/3» sketch (.atom "nil") (.atom "nil") := rfl
+
+theorem load_count_min_eq (column : Term) :
+    «load/2» (.atom "Elixir.Probably.CountMin") column =
+      Elixir.Probably.CountMin.Ecto.«load/3» column (.atom "nil") (.atom "nil") := rfl
+
+theorem dump_min_hash_eq (sketch : Term) :
+    «dump/2» (.atom "Elixir.Probably.MinHash") sketch =
+      Elixir.Probably.MinHash.Ecto.«dump/3» sketch (.atom "nil") (.atom "nil") := rfl
+
+theorem load_min_hash_eq (column : Term) :
+    «load/2» (.atom "Elixir.Probably.MinHash") column =
+      Elixir.Probably.MinHash.Ecto.«load/3» column (.atom "nil") (.atom "nil") := rfl
+
+theorem dump_misra_gries_eq (sketch : Term) :
+    «dump/2» (.atom "Elixir.Probably.MisraGries") sketch =
+      Elixir.Probably.MisraGries.Ecto.«dump/3» sketch (.atom "nil") (.atom "nil") := rfl
+
+theorem load_misra_gries_eq (column : Term) :
+    «load/2» (.atom "Elixir.Probably.MisraGries") column =
+      Elixir.Probably.MisraGries.Ecto.«load/3» column (.atom "nil") (.atom "nil") := rfl
+
+theorem loads_safely_hll (column : Term) :
+    «loads_safely?/2» (.atom "Elixir.Probably.HLL") column = .ok Term.true := by
   unfold «loads_safely?/2»
-  rcases EctoProof.load_safe kind column (loader := .atom "nil") with
-    ⟨rfl, loaded⟩ | loaded | ⟨n, bytes, rfl, good, loaded⟩ | ⟨n, k, w, rfl, size, good, loaded⟩ |
-    ⟨a, d, w, rfl, size, good, loaded⟩ | ⟨a, w, rfl, size, good, loaded⟩ |
-    ⟨size, es, total, error, rfl, good, loaded⟩
+  rw [load_hll_eq]
+  rcases EctoProof.hll_loads column (loader := .atom "nil") (params := .atom "nil") with
+    ⟨rfl, loaded⟩ | loaded | ⟨_, ⟨n, bytes, good, rfl⟩, loaded⟩
   · simp [loaded]
   · simp [loaded, Term.true]
   · simp [loaded, Term.getMapKeys, Erlang.erlang.«and/2», Term.true, valid_hll good]
+
+theorem loads_safely_bloom (column : Term) :
+    «loads_safely?/2» (.atom "Elixir.Probably.Bloom") column = .ok Term.true := by
+  unfold «loads_safely?/2»
+  rw [load_bloom_eq]
+  rcases EctoProof.bloom_loads column (loader := .atom "nil") (params := .atom "nil") with
+    ⟨rfl, loaded⟩ | loaded | ⟨_, ⟨n, k, w, size, good, rfl⟩, loaded⟩
+  · simp [loaded]
+  · simp [loaded, Term.true]
   · simp [loaded, Term.getMapKeys, Erlang.erlang.«and/2», Term.true, valid_bloom size good]
+
+theorem loads_safely_count_min (column : Term) :
+    «loads_safely?/2» (.atom "Elixir.Probably.CountMin") column = .ok Term.true := by
+  unfold «loads_safely?/2»
+  rw [load_count_min_eq]
+  rcases EctoProof.count_min_loads column (loader := .atom "nil") (params := .atom "nil") with
+    ⟨rfl, loaded⟩ | loaded | ⟨_, ⟨a, d, w, size, good, rfl⟩, loaded⟩
+  · simp [loaded]
+  · simp [loaded, Term.true]
   · simp [loaded, Term.getMapKeys, Erlang.erlang.«and/2», Term.true, valid_count_min size good]
+
+theorem loads_safely_min_hash (column : Term) :
+    «loads_safely?/2» (.atom "Elixir.Probably.MinHash") column = .ok Term.true := by
+  unfold «loads_safely?/2»
+  rw [load_min_hash_eq]
+  rcases EctoProof.min_hash_loads column (loader := .atom "nil") (params := .atom "nil") with
+    ⟨rfl, loaded⟩ | loaded | ⟨_, ⟨a, w, size, good, rfl⟩, loaded⟩
+  · simp [loaded]
+  · simp [loaded, Term.true]
   · simp [loaded, Term.getMapKeys, Erlang.erlang.«and/2», Term.true, valid_min_hash size good]
+
+theorem loads_safely_misra_gries (column : Term) :
+    «loads_safely?/2» (.atom "Elixir.Probably.MisraGries") column = .ok Term.true := by
+  unfold «loads_safely?/2»
+  rw [load_misra_gries_eq]
+  rcases EctoProof.misra_gries_loads column (loader := .atom "nil") (params := .atom "nil") with
+    ⟨rfl, loaded⟩ | loaded | ⟨_, ⟨size, es, total, error, good, rfl⟩, loaded⟩
+  · simp [loaded]
+  · simp [loaded, Term.true]
   · simp [loaded, Term.getMapKeys, Erlang.erlang.«and/2», Term.true, valid_misra_gries good]
 
 end Elixir.Probably.CodecLawsTest

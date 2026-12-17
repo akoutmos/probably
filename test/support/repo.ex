@@ -7,11 +7,11 @@ defmodule Probably.DailyStats do
 
   schema "daily_stats" do
     field :day, :date
-    field :visitors, Probably.Ecto, sketch: Probably.HLL, precision: 12
-    field :seen_events, Probably.Ecto, sketch: Probably.Bloom, items: 10_000
-    field :page_views, Probably.Ecto, sketch: Probably.CountMin, error: 0.005
-    field :buyers, Probably.Ecto, sketch: Probably.MinHash, slots: 256
-    field :top_pages, Probably.Ecto, sketch: Probably.MisraGries, size: 10_000
+    field :visitors, Probably.HLL.Ecto, precision: 12
+    field :seen_events, Probably.Bloom.Ecto, items: 10_000
+    field :page_views, Probably.CountMin.Ecto, error: 0.005
+    field :buyers, Probably.MinHash.Ecto, slots: 256
+    field :top_pages, Probably.MisraGries.Ecto, size: 10_000
     timestamps(type: :utc_datetime_usec)
   end
 end
