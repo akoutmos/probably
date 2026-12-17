@@ -1,6 +1,6 @@
 defmodule Probably.Blocks do
-  # What Bloom filters and Count-Min sketches keep their contents in: a fixed
-  # number of blocks, each a tuple of 16 integers of 56 bits, called words.
+  # What Bloom filters, Count-Min and MinHash sketches keep their contents in: a
+  # fixed number of blocks, each a tuple of 16 integers of 56 bits, called words.
   #
   # A word is what the BEAM holds without allocating, in whole bytes. Blocks are
   # the leaves of a tree of tuples at most 32 wide, so replacing one copies a few
@@ -78,8 +78,11 @@ defmodule Probably.Blocks do
   @spec add(non_neg_integer(), non_neg_integer()) :: non_neg_integer()
   def add(word, amount), do: min(word + amount, @max_word)
 
-  @doc "Combines every word of two trees with a bitwise `:or`, or with `add/2`."
-  @spec merge(tree(), tree(), pos_integer(), :or | :add) :: tree()
+  @doc """
+  Combines every word of two trees: with a bitwise `:or`, with `add/2`, or by
+  taking the highest.
+  """
+  @spec merge(tree(), tree(), pos_integer(), :or | :add | :max) :: tree()
   def merge(left, right, blocks, how), do: merge_node(left, right, shift(blocks), how)
 
   defp merge_node(left, right, shift, how),
@@ -103,6 +106,9 @@ defmodule Probably.Blocks do
   defp merge_block(left, right, :add),
     do: List.to_tuple(add_words(Tuple.to_list(left), Tuple.to_list(right)))
 
+  defp merge_block(left, right, :max),
+    do: List.to_tuple(max_words(Tuple.to_list(left), Tuple.to_list(right)))
+
   defp or_words([left | lefts], [right | rights]),
     do: [bor(left, right) | or_words(lefts, rights)]
 
@@ -112,6 +118,51 @@ defmodule Probably.Blocks do
     do: [add(left, right) | add_words(lefts, rights)]
 
   defp add_words([], []), do: []
+
+  defp max_words([left | lefts], [right | rights]),
+    do: [max(left, right) | max_words(lefts, rights)]
+
+  defp max_words([], []), do: []
+
+  @doc """
+  Compares two trees word by word.
+
+  Returns how many words are the same in both, and how many there are. Words that
+  are zero in both count for neither.
+  """
+  @spec compare(tree(), tree(), pos_integer()) :: {non_neg_integer(), non_neg_integer()}
+  def compare(left, right, blocks), do: compare_node(left, right, shift(blocks), {0, 0})
+
+  defp compare_node(left, right, 0, counts),
+    do: compare_blocks(Tuple.to_list(left), Tuple.to_list(right), counts)
+
+  defp compare_node(left, right, shift, counts),
+    do: compare_nodes(Tuple.to_list(left), Tuple.to_list(right), shift, counts)
+
+  defp compare_nodes([left | lefts], [right | rights], shift, counts) do
+    counts = compare_node(left, right, shift - @fanout_bits, counts)
+    compare_nodes(lefts, rights, shift, counts)
+  end
+
+  defp compare_nodes([], [], _shift, counts), do: counts
+
+  defp compare_blocks([left | lefts], [right | rights], {same, all}) do
+    counts = compare_words(Tuple.to_list(left), Tuple.to_list(right), same, all)
+    compare_blocks(lefts, rights, counts)
+  end
+
+  defp compare_blocks([], [], counts), do: counts
+
+  defp compare_words([0 | lefts], [0 | rights], same, all),
+    do: compare_words(lefts, rights, same, all)
+
+  defp compare_words([word | lefts], [word | rights], same, all),
+    do: compare_words(lefts, rights, same + 1, all + 1)
+
+  defp compare_words([_ | lefts], [_ | rights], same, all),
+    do: compare_words(lefts, rights, same, all + 1)
+
+  defp compare_words([], [], same, all), do: {same, all}
 
   @doc "Whether a term is a tree of that many blocks."
   @spec valid?(term(), pos_integer()) :: boolean()

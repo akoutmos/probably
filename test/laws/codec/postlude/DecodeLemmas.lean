@@ -3,6 +3,7 @@ module
 public import HLLCodecLemmas
 public import BloomCodecLemmas
 public import CountMinCodecLemmas
+public import MinHashCodecLemmas
 public meta import Lean.Elab.Tactic
 
 @[expose] public section
@@ -20,8 +21,10 @@ def Safe (result : Except Exception Term) : Prop :=
       result = .ok (.tuple #[.atom "ok", sk (.integer n) (bin bytes)])) ∨
     (∃ (n k : Nat) (w : Bits), Size n k ∧ BlocksProof.Good w ∧
       result = .ok (.tuple #[.atom "ok", filter n k w])) ∨
-    ∃ (a d : Nat) (w : Bits), CountMinProof.Size a d ∧ BlocksProof.Good w ∧
-      result = .ok (.tuple #[.atom "ok", CountMinProof.sketch a d w])
+    (∃ (a d : Nat) (w : Bits), CountMinProof.Size a d ∧ BlocksProof.Good w ∧
+      result = .ok (.tuple #[.atom "ok", CountMinProof.sketch a d w])) ∨
+    ∃ (a : Nat) (w : Bits), MinHashProof.Size a ∧ BlocksProof.Good w ∧
+      result = .ok (.tuple #[.atom "ok", MinHashProof.sketch a w])
 
 theorem safe_error (reason : String) :
     Safe (.ok (.tuple #[.atom "error", .atom reason])) := .inl ⟨reason, rfl⟩
@@ -50,6 +53,10 @@ theorem safe_extract {input : Term} {width : Int} {body : Term → Term → Exce
   · simpa [none] using rest
   · simpa [some] using safe value bits
 
+theorem no_is_not_yes : Erlang.erlang.«=:=/2» (.atom "false") (.atom "true") =
+    .ok (.atom "false") := by
+  simp [Erlang.erlang.«=:=/2»]
+
 theorem decode_safe (input : Term) : Safe («decode/1» input) := by
   unfold «decode/1»
   clauses
@@ -57,27 +64,89 @@ theorem decode_safe (input : Term) : Safe («decode/1» input) := by
     · clauses
       · clauses
         · clauses
-          · exact safe_error _
+          · clauses
+            · exact safe_error _
+            · intro next rest
+              apply safe_extract rest
+              intro magic bits
+              split
+              · split
+                · exact safe_error _
+                · exact rest
+              · exact rest
           · intro next rest
             apply safe_extract rest
             intro magic bits
             split
-            · split
-              · exact safe_error _
+            · apply safe_extract rest
+              intro version bits
+              split
+              · by_cases one : (version : Int) = 1
+                · simpa [one] using rest
+                · simpa [one] using safe_error _
               · exact rest
             · exact rest
-        · intro next rest
+        · -- A MinHash sketch.
+          intro next rest
           apply safe_extract rest
-          intro magic bits
+          intro magic b0
           split
-          · apply safe_extract rest
-            intro version bits
-            split
-            · by_cases one : (version : Int) = 1
-              · simpa [one] using rest
-              · simpa [one] using safe_error _
-            · exact rest
-          · exact rest
+          case h_2 => exact rest
+          apply safe_extract rest
+          intro version b1
+          split
+          case h_2 => exact rest
+          apply safe_extract rest
+          intro kind b2
+          split
+          case h_2 => exact rest
+          apply safe_extract rest
+          intro hash b3
+          split
+          case h_2 => exact rest
+          apply safe_extract rest
+          intro none b4
+          split
+          case h_2 => exact rest
+          apply safe_extract rest
+          intro sum b5
+          split
+          case h_2 => exact rest
+          rename_i whole
+          have aligned : b5.length % 8 = 0 := by simpa [matchTail, ofBits, pack_bitSize] using whole
+          have bytes := BloomProof.bytes_size (bits := b5) (n := b5.length / 8) (by omega)
+          generalize size : b5.length / 8 = m at bytes
+          have quotient := Erlang.erlang.«div/2_nonneg» (m : Int) 112 (by omega) (by decide)
+          have remainder := Erlang.erlang.«rem/2_nonneg» (m : Int) 112 (by omega) (by decide)
+          simp only [bytes, BlocksProof.ok_bind, quotient, remainder]
+          by_cases some : 112 ≤ m
+          case neg => simpa [show ¬ (112 : Int) ≤ m by omega, no_is_not_yes] using rest
+          by_cases most : m ≤ 458752
+          case neg =>
+            simpa [show (112 : Int) ≤ m by omega, show ¬ (m : Int) ≤ 458752 by omega,
+              no_is_not_yes] using rest
+          by_cases blocks : (m : Int) % 112 = 0
+          case neg =>
+            simpa [show (112 : Int) ≤ m by omega, show (m : Int) ≤ 458752 by omega, blocks,
+              no_is_not_yes] using rest
+          obtain ⟨a, rfl⟩ : ∃ a, m = 112 * a := ⟨m / 112, by omega⟩
+          have across : ((112 * a : Nat) : Int) / 112 = a := by omega
+          have shape : MinHashProof.Size a := ⟨by omega, by omega⟩
+          obtain ⟨w, good, same⟩ := BlocksProof.bits_are_blocks a b5 (by omega)
+          have read := MinHashProof.from_bytes_returns shape good
+          rw [← same] at read
+          obtain ⟨found, summed, _⟩ := checksum_returns MinHashProof.tag (ofBits b5)
+          rw [across]
+          by_cases equal : found = sum
+          case neg =>
+            have equal' : ¬ (found : Int) = sum := by omega
+            simpa [-Int.natCast_mul, show (112 : Int) ≤ ((112 * a : Nat) : Int) by omega,
+              show ((112 * a : Nat) : Int) ≤ 458752 by omega, blocks, summed, equal',
+              Term.isMember] using safe_error _
+          subst equal
+          refine .inr (.inr (.inr (.inr ⟨a, w, shape, good, ?_⟩)))
+          simp [-Int.natCast_mul, show (112 : Int) ≤ ((112 * a : Nat) : Int) by omega,
+            show ((112 * a : Nat) : Int) ≤ 458752 by omega, blocks, summed, read]
       · -- A Count-Min sketch.
         intro next rest
         apply safe_extract rest
@@ -141,7 +210,7 @@ theorem decode_safe (input : Term) : Safe («decode/1» input) := by
             show (112 : Int) ≤ m by omega, show (m : Int) ≤ 3758096384 by omega, rows, summed,
             equal', Term.isMember] using safe_error _
         subst equal
-        refine .inr (.inr (.inr ⟨a, d, w, shape, good, ?_⟩))
+        refine .inr (.inr (.inr (.inl ⟨a, d, w, shape, good, ?_⟩)))
         simp [show (1 : Int) ≤ d by omega, show (d : Int) ≤ 32 by omega,
           show (112 : Int) ≤ m by omega, show (m : Int) ≤ 3758096384 by omega, rows, across,
           summed, read]

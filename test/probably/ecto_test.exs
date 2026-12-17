@@ -2,7 +2,7 @@ defmodule Probably.EctoTest do
   use ExUnit.Case, async: true
 
   alias Ecto.Changeset
-  alias Probably.{Bloom, Codec, CountMin, DailyStats, HLL}
+  alias Probably.{Bloom, Codec, CountMin, DailyStats, HLL, MinHash}
 
   defp init(opts), do: Probably.Ecto.init(opts)
 
@@ -21,7 +21,7 @@ defmodule Probably.EctoTest do
     test "are checked when the schema compiles" do
       for {message, opts} <- [
             {~r/requires the :sketch option/, []},
-            {~r/to be Probably.HLL, Probably.Bloom or Probably.CountMin/, [sketch: Map]},
+            {~r/to be Probably.HLL, .* or Probably.MinHash, got: Map/, [sketch: Map]},
             {~r/:precision in 4..16/, [sketch: HLL, precision: 30]},
             {~r/:items to be the number of items/, [sketch: Bloom]},
             {~r/:items to be the number of items/, [sketch: Bloom, items: 0]},
@@ -30,6 +30,9 @@ defmodule Probably.EctoTest do
             {~r/:error between/, [sketch: CountMin, error: 1]},
             {~r/:error between/, [sketch: CountMin, error: nil]},
             {~r/:confidence between/, [sketch: CountMin, confidence: 1]},
+            {~r/:slots in 1..65_536/, [sketch: MinHash, slots: 0]},
+            {~r/:slots in 1..65_536/, [sketch: MinHash, slots: 65_537]},
+            {~r/:slots in 1..65_536/, [sketch: MinHash, slots: nil]},
             {~r/is too large/, [sketch: Bloom, items: 10 ** 12]}
           ] do
         assert_raise ArgumentError, message, fn -> init(opts) end
@@ -44,6 +47,8 @@ defmodule Probably.EctoTest do
 
       %CountMin{width: width, depth: depth} = CountMin.new()
       assert %{width: ^width, depth: ^depth} = init(sketch: CountMin)
+
+      assert init(sketch: MinHash).slots == MinHash.new().slots
     end
 
     test "give the sizes that new/2 does" do
@@ -56,6 +61,8 @@ defmodule Probably.EctoTest do
 
       assert %{width: ^width, depth: ^depth} =
                init(sketch: CountMin, error: 0.1, confidence: 0.9)
+
+      assert init(sketch: MinHash, slots: 100).slots == MinHash.new(100).slots
     end
   end
 
@@ -64,7 +71,8 @@ defmodule Probably.EctoTest do
       for {field, sketch} <- [
             visitors: HLL.add(HLL.new(12), 1),
             seen_events: Bloom.add(Bloom.new(10_000), 1),
-            page_views: CountMin.add(CountMin.new(0.005), 1)
+            page_views: CountMin.add(CountMin.new(0.005), 1),
+            buyers: MinHash.add(MinHash.new(256), 1)
           ] do
         assert %{valid?: true, changes: changes} = cast(field, sketch)
         assert changes == %{field => sketch}
@@ -87,17 +95,21 @@ defmodule Probably.EctoTest do
         assert errors(cast(:page_views, sketch)) ==
                  %{page_views: ["must be made for an error of 0.005 with a confidence of 0.99"]}
       end
+
+      assert errors(cast(:buyers, MinHash.new(512))) == %{buyers: ["must have 256 slots"]}
     end
 
     test "rejects bytes, malformed sketches, other sketches and other terms" do
       hll = HLL.new(12)
       bloom = Bloom.new(10_000)
       count_min = CountMin.new(0.005)
+      min_hash = MinHash.new(256)
 
       for {field, values} <- [
-            visitors: [Codec.encode(hll), %{hll | registers: "short"}, bloom, count_min],
-            seen_events: [Codec.encode(bloom), %{bloom | tree: {}}, hll, count_min],
-            page_views: [Codec.encode(count_min), %{count_min | tree: {}}, hll, bloom]
+            visitors: [Codec.encode(hll), %{hll | registers: "short"}, bloom, count_min, min_hash],
+            seen_events: [Codec.encode(bloom), %{bloom | tree: {}}, hll, count_min, min_hash],
+            page_views: [Codec.encode(count_min), %{count_min | tree: {}}, hll, bloom, min_hash],
+            buyers: [Codec.encode(min_hash), %{min_hash | tree: {}}, hll, bloom, count_min]
           ],
           value <- values ++ ["text", 1, %{}, ~D[2026-12-16]] do
         refute cast(field, value).valid?
@@ -109,7 +121,8 @@ defmodule Probably.EctoTest do
     columns = [
       {HLL.new(), init(sketch: HLL)},
       {Bloom.new(10), init(sketch: Bloom, items: 10)},
-      {CountMin.new(), init(sketch: CountMin)}
+      {CountMin.new(), init(sketch: CountMin)},
+      {MinHash.new(), init(sketch: MinHash)}
     ]
 
     for {sketch, params} <- columns, {other, _} <- columns, sketch != other do
@@ -125,7 +138,8 @@ defmodule Probably.EctoTest do
     for {sketch, params} <- [
           {HLL.new(10), init(sketch: HLL)},
           {Bloom.new(10_000), init(sketch: Bloom, items: 10)},
-          {CountMin.new(0.1), init(sketch: CountMin)}
+          {CountMin.new(0.1), init(sketch: CountMin)},
+          {MinHash.new(64), init(sketch: MinHash)}
         ] do
       assert {:ok, column} = Probably.Ecto.dump(sketch, nil, params)
       assert Probably.Ecto.load(column, nil, params) == {:ok, sketch}
@@ -143,7 +157,8 @@ defmodule Probably.EctoStorageTest do
         field: :page_views,
         empty: Probably.CountMin.new(0.005),
         other: Probably.CountMin.new(0.1)
-      }
+      },
+      %{field: :buyers, empty: Probably.MinHash.new(256), other: Probably.MinHash.new(64)}
     ]
 
   alias Ecto.Changeset

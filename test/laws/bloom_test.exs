@@ -35,9 +35,6 @@ defmodule Probably.BloomLawsTest do
   defp all_bits(blocks, hashes, [item | items]),
     do: bits(blocks, hashes, item) ++ all_bits(blocks, hashes, items)
 
-  defp subset?([], _list), do: true
-  defp subset?([bit | bits], list), do: has?(list, bit) and subset?(bits, list)
-
   laws "Bloom" do
     postlude [
       "blocks/lemmas",

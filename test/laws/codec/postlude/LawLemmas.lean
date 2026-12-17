@@ -20,6 +20,10 @@ theorem count_min_eq (width depth t : Term) : «count_min/3» width depth t =
     .ok (.map [(.atom "__struct__", .atom "Elixir.Probably.CountMin"), (.atom "width", width),
       (.atom "depth", depth), (.atom "tree", t)]) := rfl
 
+theorem min_hash_eq (slots t : Term) : «min_hash/2» slots t =
+    .ok (.map [(.atom "__struct__", .atom "Elixir.Probably.MinHash"), (.atom "slots", slots),
+      (.atom "tree", t)]) := rfl
+
 theorem valid_hll {n : Nat} {bytes : List UInt8} (good : HLLProof.Good n bytes) :
     «valid?/1» (sk (.integer n) (bin bytes)) = .ok Term.true := by
   unfold «valid?/1»
@@ -36,16 +40,22 @@ theorem valid_count_min {a d : Nat} {w : BlocksProof.Bits} (size : CountMinProof
   unfold «valid?/1»
   simp [Term.getMapKeys, CountMinProof.valid_of_good size good]
 
+theorem valid_min_hash {a : Nat} {w : BlocksProof.Bits} (size : MinHashProof.Size a)
+    (good : BlocksProof.Good w) : «valid?/1» (MinHashProof.sketch a w) = .ok Term.true := by
+  unfold «valid?/1»
+  simp [Term.getMapKeys, MinHashProof.valid_of_good size good]
+
 theorem loads_safely (kind column : Term) :
     «loads_safely?/2» kind column = .ok Term.true := by
   unfold «loads_safely?/2»
   rcases EctoProof.load_safe kind column (loader := .atom "nil") with
     ⟨rfl, loaded⟩ | loaded | ⟨n, bytes, rfl, good, loaded⟩ | ⟨n, k, w, rfl, size, good, loaded⟩ |
-    ⟨a, d, w, rfl, size, good, loaded⟩
+    ⟨a, d, w, rfl, size, good, loaded⟩ | ⟨a, w, rfl, size, good, loaded⟩
   · simp [loaded]
   · simp [loaded, Term.true]
   · simp [loaded, Term.getMapKeys, Erlang.erlang.«and/2», Term.true, valid_hll good]
   · simp [loaded, Term.getMapKeys, Erlang.erlang.«and/2», Term.true, valid_bloom size good]
   · simp [loaded, Term.getMapKeys, Erlang.erlang.«and/2», Term.true, valid_count_min size good]
+  · simp [loaded, Term.getMapKeys, Erlang.erlang.«and/2», Term.true, valid_min_hash size good]
 
 end Elixir.Probably.CodecLawsTest

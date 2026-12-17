@@ -9,4 +9,7 @@ defmodule Probably.LawHelpers do
   def has?([], _item), do: false
   def has?([item | _], item), do: true
   def has?([_ | items], item), do: has?(items, item)
+
+  def subset?([], _list), do: true
+  def subset?([item | items], list), do: has?(list, item) and subset?(items, list)
 end

@@ -7,9 +7,10 @@ Probabilistic data structures in pure Elixir, with the parts that can be proven,
 | How many distinct items were there? | `Probably.HLL` |
 | Have I seen this item? | `Probably.Bloom` |
 | How often was this item added? | `Probably.CountMin` |
+| How similar are these two sets? | `Probably.MinHash` |
 
 ```elixir
-alias Probably.{Bloom, CountMin, HLL}
+alias Probably.{Bloom, CountMin, HLL, MinHash}
 
 monday = HLL.new() |> HLL.add_all(["ann", "bob", "cat"])
 tuesday = HLL.new() |> HLL.add_all(["bob", "dan"])
@@ -28,6 +29,12 @@ views = CountMin.new() |> CountMin.add("/home", 120) |> CountMin.add("/about", 3
 
 CountMin.estimate(views, "/home")
 #=> 120, never less, but more when items that share its counters add up
+
+left = MinHash.new() |> MinHash.add_all(["ann", "bob", "cat"])
+right = MinHash.new() |> MinHash.add_all(["bob", "cat", "dan"])
+
+MinHash.similarity(left, right)
+#=> 0.5, as two of the four names are in both. With large sets it is typically off by up to 0.016
 ```
 
 ## What is proven and what is tested
@@ -44,14 +51,17 @@ not for a sample.
 | It is exactly the lowest, over all rows, of how many items share a counter there | `estimates_are_the_lowest_count` |
 | Adding an amount raises the item's own estimate by exactly that | `adding_raises_the_estimate_exactly`, `amounts_add_up` |
 | Each HyperLogLog register holds exactly the highest rank of the items that pick it | `registers_hold_the_highest_rank` |
+| MinHash sketches of sets with the same items are equal, and so fully similar | `same_items_make_the_same_sketch`, `a_sketch_is_fully_similar_to_itself` |
+| A similarity is exactly the share of slots that are the same, from 0 to 1, and the same both ways | `similarity_is_the_share_of_equal_slots`, `similarity_is_between_zero_and_one`, `similarity_goes_both_ways` |
+| Each MinHash slot holds exactly the highest value of its items | `slots_hold_the_highest_value` |
 | Merging shards gives exactly the sketch of all the items | `sharding_is_exact` |
 | The order of items does not matter | `order_is_irrelevant` |
 | Merging is commutative and associative | `merge_commutes`, `merge_associates` |
 | Adding or merging again changes nothing, except in Count-Min, which counts | `adding_twice_changes_nothing`, `merge_is_idempotent` |
 | New sketches are valid, and adding and merging keep them so | `new_is_valid`, `add_stays_valid`, `merge_stays_valid` |
-| Decoding an encoded sketch returns the same sketch | `hll_round_trips`, `bloom_round_trips`, `count_min_round_trips` |
+| Decoding an encoded sketch returns the same sketch | `hll_round_trips`, `bloom_round_trips`, `count_min_round_trips`, `min_hash_round_trips` |
 | Decoding any term returns a valid sketch or an error, and never raises | `decoding_never_raises` |
-| The same two properties for Ecto columns, which also never load a sketch of another kind | `ecto_hll_round_trips`, `ecto_bloom_round_trips`, `ecto_count_min_round_trips`, `ecto_load_never_raises` |
+| The same two properties for Ecto columns, which also never load a sketch of another kind | `ecto_hll_round_trips`, `ecto_bloom_round_trips`, `ecto_count_min_round_trips`, `ecto_min_hash_round_trips`, `ecto_load_never_raises` |
 
 | Tested, not proven | Why |
 |---|---|
@@ -85,6 +95,7 @@ schema "daily_stats" do
   field :visitors, Probably.Ecto, sketch: Probably.HLL, precision: 14
   field :seen_events, Probably.Ecto, sketch: Probably.Bloom, items: 100_000, error_rate: 0.01
   field :page_views, Probably.Ecto, sketch: Probably.CountMin, error: 0.001, confidence: 0.99
+  field :buyers, Probably.Ecto, sketch: Probably.MinHash, slots: 1_024
 end
 ```
 
@@ -118,7 +129,7 @@ neither.
 ```console
 mix test --exclude laws        # fast tests
 mix test --only laws           # proofs
-mix run bench/bloom.exs        # timings, also bench/count_min.exs
+mix run bench/bloom.exs        # timings, also count_min.exs and min_hash.exs
 DATABASE_URL=ecto://postgres:postgres@localhost/probably_test mix test   # everything
 ```
 

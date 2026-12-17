@@ -9,6 +9,7 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
           add :visitors, :binary
           add :seen_events, :binary
           add :page_views, :binary
+          add :buyers, :binary
         end
 
         create unique_index(:daily_stats, [:day])
@@ -19,6 +20,7 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
           field :visitors, Probably.Ecto, sketch: Probably.HLL, precision: 14
           field :seen_events, Probably.Ecto, sketch: Probably.Bloom, items: 100_000
           field :page_views, Probably.Ecto, sketch: Probably.CountMin, error: 0.001
+          field :buyers, Probably.Ecto, sketch: Probably.MinHash, slots: 1_024
         end
 
     ## Updating a stored sketch
@@ -45,8 +47,8 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
 
     ## Options
 
-      * `:sketch` (required) - the sketch module, `Probably.HLL`, `Probably.Bloom` or
-        `Probably.CountMin`
+      * `:sketch` (required) - the sketch module, `Probably.HLL`, `Probably.Bloom`,
+        `Probably.CountMin` or `Probably.MinHash`
 
     For `Probably.HLL`:
 
@@ -64,6 +66,11 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
         of all counts. Defaults to 0.001
       * `:confidence` - the probability that it is not more. Defaults to 0.99
 
+    For `Probably.MinHash`:
+
+      * `:slots` - the number of slots of new values, rounded up to a multiple of 16.
+        Defaults to 1,024
+
     Changing these later does not make stored sketches unreadable. They load with
     the size they were saved with, but no longer merge with new ones, which
     `merge/5` reports as `{:error, :incompatible}`. A sketch cannot be resized, so
@@ -79,6 +86,7 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
       * `Probably.Bloom`: 1.2 bytes per expected item, so 1.2 MB for a million.
         Prefer a row per day or per customer to one large filter
       * `Probably.CountMin`: 95 KB
+      * `Probably.MinHash`: 7 KB
 
     PostgreSQL compresses sketches that are far from full.
     """
@@ -87,7 +95,7 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
 
     import Ecto.Query, only: [from: 2, where: 3]
 
-    alias Probably.{Bloom, Codec, CountMin, HLL}
+    alias Probably.{Bloom, Codec, CountMin, HLL, MinHash}
 
     @impl true
     def init(opts) do
@@ -101,10 +109,13 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
         {:ok, CountMin} ->
           init_count_min(Keyword.get(opts, :error, 0.001), Keyword.get(opts, :confidence, 0.99))
 
+        {:ok, MinHash} ->
+          init_min_hash(Keyword.get(opts, :slots, 1_024))
+
         {:ok, other} ->
           raise ArgumentError,
-                "expected :sketch to be Probably.HLL, Probably.Bloom or Probably.CountMin, " <>
-                  "got: #{inspect(other)}"
+                "expected :sketch to be Probably.HLL, Probably.Bloom, Probably.CountMin or " <>
+                  "Probably.MinHash, got: #{inspect(other)}"
 
         :error ->
           raise ArgumentError, "Probably.Ecto requires the :sketch option"
@@ -149,6 +160,12 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
       %{sketch: CountMin, error: error, confidence: confidence, width: width, depth: depth}
     end
 
+    defp init_min_hash(slots) when slots in 1..65_536,
+      do: %{sketch: MinHash, slots: MinHash.new(slots).slots}
+
+    defp init_min_hash(slots),
+      do: raise(ArgumentError, "expected :slots in 1..65_536, got: #{inspect(slots)}")
+
     @impl true
     def type(_params), do: :binary
 
@@ -171,6 +188,7 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
     defp fits?(%HLL{precision: precision}, %{precision: precision}), do: true
     defp fits?(%Bloom{blocks: b, hashes: h}, %{blocks: b, hashes: h}), do: true
     defp fits?(%CountMin{width: w, depth: d}, %{width: w, depth: d}), do: true
+    defp fits?(%MinHash{slots: slots}, %{slots: slots}), do: true
     defp fits?(_sketch, _params), do: false
 
     defp misfit(%{sketch: HLL, precision: precision}),
@@ -191,6 +209,9 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
         confidence: confidence
       ]
     end
+
+    defp misfit(%{sketch: MinHash, slots: slots}),
+      do: [message: "must have %{slots} slots", slots: slots]
 
     @impl true
     def load(nil, _loader, _params), do: {:ok, nil}
@@ -305,6 +326,9 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
 
     defp merged(%CountMin{width: w, depth: d} = a, %CountMin{width: w, depth: d} = b, _params),
       do: {:ok, CountMin.merge(a, b)}
+
+    defp merged(%MinHash{slots: n} = stored, %MinHash{slots: n} = sketch, _params),
+      do: {:ok, MinHash.merge(stored, sketch)}
 
     defp merged(_stored, _sketch, _params), do: :error
 

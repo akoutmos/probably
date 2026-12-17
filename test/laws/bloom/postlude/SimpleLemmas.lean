@@ -12,12 +12,12 @@ open Lynx PairsProof BlocksProof ItemsProof BloomProof Elixir.Probably.Bloom
 /-! The simple filter that the laws compare with. -/
 
 theorem subset_returns (part list : List (Nat × Nat)) :
-    «subset?/2» (Term.list (part.map place)) (Term.list (list.map place)) =
+    Elixir.Probably.LawHelpers.«subset?/2» (Term.list (part.map place)) (Term.list (list.map place)) =
       .ok (if ∀ q ∈ part, q ∈ list then Term.true else Term.false) := by
   induction part with
-  | nil => rw [«subset?/2».eq_def]; simp
+  | nil => rw [Elixir.Probably.LawHelpers.«subset?/2».eq_def]; simp
   | cons q part ih =>
-    rw [«subset?/2».eq_def]
+    rw [Elixir.Probably.LawHelpers.«subset?/2».eq_def]
     simp only [List.map_cons, has_returns, ih]
     by_cases here : q ∈ list
     · by_cases rest : ∀ r ∈ part, r ∈ list

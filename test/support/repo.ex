@@ -10,6 +10,7 @@ defmodule Probably.DailyStats do
     field :visitors, Probably.Ecto, sketch: Probably.HLL, precision: 12
     field :seen_events, Probably.Ecto, sketch: Probably.Bloom, items: 10_000
     field :page_views, Probably.Ecto, sketch: Probably.CountMin, error: 0.005
+    field :buyers, Probably.Ecto, sketch: Probably.MinHash, slots: 256
     timestamps(type: :utc_datetime_usec)
   end
 end
@@ -45,6 +46,16 @@ defmodule Probably.AddPageViews do
   def change do
     alter table(:daily_stats) do
       add :page_views, :binary
+    end
+  end
+end
+
+defmodule Probably.AddBuyers do
+  use Ecto.Migration
+
+  def change do
+    alter table(:daily_stats) do
+      add :buyers, :binary
     end
   end
 end

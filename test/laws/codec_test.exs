@@ -2,16 +2,19 @@ defmodule Probably.CodecLawsTest do
   use ExUnit.Case, async: true
   use Lynx.Case
 
-  alias Probably.{Blocks, Bloom, Codec, CountMin, HLL}
+  alias Probably.{Blocks, Bloom, Codec, CountMin, HLL, MinHash}
 
   defp hll(p, registers), do: %HLL{precision: p, registers: registers}
   defp bloom(blocks, hashes, tree), do: %Bloom{blocks: blocks, hashes: hashes, tree: tree}
 
   defp count_min(width, depth, tree), do: %CountMin{width: width, depth: depth, tree: tree}
 
+  defp min_hash(slots, tree), do: %MinHash{slots: slots, tree: tree}
+
   defp valid?(%HLL{} = hll), do: HLL.valid?(hll)
   defp valid?(%Bloom{} = bloom), do: Bloom.valid?(bloom)
   defp valid?(%CountMin{} = sketch), do: CountMin.valid?(sketch)
+  defp valid?(%MinHash{} = sketch), do: MinHash.valid?(sketch)
   defp valid?(_), do: false
 
   defp decodes_safely?(term) do
@@ -42,6 +45,7 @@ defmodule Probably.CodecLawsTest do
       "hll/lemmas",
       "bloom/lemmas",
       "count_min/lemmas",
+      "min_hash/lemmas",
       "codec/postlude"
     ]
 
@@ -97,18 +101,34 @@ defmodule Probably.CodecLawsTest do
         CountMinProof.decode_fields size good bound summed]
       """
 
+    law min_hash_round_trips(slots, tree),
+      requires: MinHash.valid?(min_hash(slots, tree)),
+      ensures: Codec.decode(Codec.encode(min_hash(slots, tree))) === {:ok, min_hash(slots, tree)},
+      proof: ~LEAN"""
+      unfold «min_hash_round_trips:requires/2» at requires
+      simp only [min_hash_eq, BlocksProof.ok_bind] at requires
+      obtain ⟨a, w, rfl, rfl, size, good⟩ := MinHashProof.good_of_valid requires
+      obtain ⟨sum, summed, bound⟩ := CodecProof.checksum_returns MinHashProof.tag
+        (Lynx.Term.Bitstring.ofBits (BlocksProof.blockBits w 0 a))
+      simp [-Int.natCast_mul, «min_hash_round_trips:ensures/2», min_hash_eq,
+        MinHashProof.encode_returns size summed,
+        MinHashProof.decode_fields size good bound summed]
+      """
+
     law decoding_never_raises(term),
       ensures: decodes_safely?(term),
       proof: ~LEAN"""
       rcases CodecProof.decode_safe term with
         ⟨reason, failed⟩ | ⟨n, bytes, good, decoded⟩ | ⟨n, k, w, size, good, decoded⟩ |
-          ⟨a, d, w, size, good, decoded⟩
+          ⟨a, d, w, size, good, decoded⟩ | ⟨a, w, size, good, decoded⟩
       · simp [«decoding_never_raises:ensures/1», «decodes_safely?/1», failed]
       · simp [«decoding_never_raises:ensures/1», «decodes_safely?/1», decoded, valid_hll good]
       · simp [«decoding_never_raises:ensures/1», «decodes_safely?/1», decoded,
           valid_bloom size good]
       · simp [«decoding_never_raises:ensures/1», «decodes_safely?/1», decoded,
           valid_count_min size good]
+      · simp [«decoding_never_raises:ensures/1», «decodes_safely?/1», decoded,
+          valid_min_hash size good]
       """
 
     law ecto_hll_round_trips(p, registers),
@@ -150,6 +170,21 @@ defmodule Probably.CodecLawsTest do
       simp [-Int.natCast_mul, «ecto_count_min_round_trips:ensures/3», «loads_what_it_dumped?/2», count_min_eq,
         EctoProof.dump_count_min (CountMinProof.encode_returns size summed),
         EctoProof.load_count_min size good bound summed]
+      """
+
+    law ecto_min_hash_round_trips(slots, tree),
+      requires: MinHash.valid?(min_hash(slots, tree)),
+      ensures: loads_what_it_dumped?(MinHash, min_hash(slots, tree)),
+      proof: ~LEAN"""
+      unfold «ecto_min_hash_round_trips:requires/2» at requires
+      simp only [min_hash_eq, BlocksProof.ok_bind] at requires
+      obtain ⟨a, w, rfl, rfl, size, good⟩ := MinHashProof.good_of_valid requires
+      obtain ⟨sum, summed, bound⟩ := CodecProof.checksum_returns MinHashProof.tag
+        (Lynx.Term.Bitstring.ofBits (BlocksProof.blockBits w 0 a))
+      simp [-Int.natCast_mul, «ecto_min_hash_round_trips:ensures/2», «loads_what_it_dumped?/2»,
+        min_hash_eq,
+        EctoProof.dump_min_hash (MinHashProof.encode_returns size summed),
+        EctoProof.load_min_hash size good bound summed]
       """
 
     # Whatever the column holds, and whichever sketch it is meant for.
