@@ -2,7 +2,7 @@ defmodule Probably.CodecLawsTest do
   use ExUnit.Case, async: true
   use Lynx.Case
 
-  alias Probably.{Blocks, Bloom, Codec, CountMin, HLL, MinHash, MisraGries}
+  alias Probably.{Blocks, Bloom, Codec, CountMin, HLL, MinHash, MisraGries, Reservoir}
 
   defp hll(p, registers), do: %HLL{precision: p, registers: registers}
   defp bloom(blocks, hashes, tree), do: %Bloom{blocks: blocks, hashes: hashes, tree: tree}
@@ -14,11 +14,15 @@ defmodule Probably.CodecLawsTest do
   defp misra_gries(size, counts, total, error),
     do: %MisraGries{size: size, counts: counts, total: total, error: error}
 
+  defp reservoir(size, total, count, entries),
+    do: %Reservoir{size: size, total: total, count: count, entries: entries}
+
   defp valid?(%HLL{} = hll), do: HLL.valid?(hll)
   defp valid?(%Bloom{} = bloom), do: Bloom.valid?(bloom)
   defp valid?(%CountMin{} = sketch), do: CountMin.valid?(sketch)
   defp valid?(%MinHash{} = sketch), do: MinHash.valid?(sketch)
   defp valid?(%MisraGries{} = sketch), do: MisraGries.valid?(sketch)
+  defp valid?(%Reservoir{} = sketch), do: Reservoir.valid?(sketch)
   defp valid?(_), do: false
 
   defp decodes_safely?(term) do
@@ -34,12 +38,14 @@ defmodule Probably.CodecLawsTest do
   defp dump(CountMin, sketch), do: CountMin.Ecto.dump(sketch, nil, nil)
   defp dump(MinHash, sketch), do: MinHash.Ecto.dump(sketch, nil, nil)
   defp dump(MisraGries, sketch), do: MisraGries.Ecto.dump(sketch, nil, nil)
+  defp dump(Reservoir, sketch), do: Reservoir.Ecto.dump(sketch, nil, nil)
 
   defp load(HLL, column), do: HLL.Ecto.load(column, nil, nil)
   defp load(Bloom, column), do: Bloom.Ecto.load(column, nil, nil)
   defp load(CountMin, column), do: CountMin.Ecto.load(column, nil, nil)
   defp load(MinHash, column), do: MinHash.Ecto.load(column, nil, nil)
   defp load(MisraGries, column), do: MisraGries.Ecto.load(column, nil, nil)
+  defp load(Reservoir, column), do: Reservoir.Ecto.load(column, nil, nil)
 
   defp loads_what_it_dumped?(kind, sketch) do
     {:ok, column} = dump(kind, sketch)
@@ -62,7 +68,9 @@ defmodule Probably.CodecLawsTest do
       "bloom/lemmas",
       "count_min/lemmas",
       "min_hash/lemmas",
+      "kept/lemmas",
       "misra_gries/lemmas",
+      "reservoir/lemmas",
       "codec/postlude"
     ]
 
@@ -148,23 +156,27 @@ defmodule Probably.CodecLawsTest do
       exact found_equal good.distinct perm
       """
 
+    law reservoir_round_trips(size, total, count, entries),
+      requires: Reservoir.valid?(reservoir(size, total, count, entries)),
+      ensures:
+        Codec.decode(Codec.encode(reservoir(size, total, count, entries))) ===
+          {:ok, reservoir(size, total, count, entries)},
+      proof: ~LEAN"""
+      unfold «reservoir_round_trips:requires/4» at requires
+      simp only [reservoir_eq, BlocksProof.ok_bind] at requires
+      obtain ⟨n, t, es, rfl, rfl, rfl, rfl, good⟩ := ReservoirProof.good_of_valid requires
+      obtain ⟨encoded, encodes, decodes, _⟩ := ReservoirProof.round_trip good
+      unfold «reservoir_round_trips:ensures/4»
+      simp only [reservoir_eq, BlocksProof.ok_bind, encodes, decodes, Erlang.erlang.«=:=/2_self»]
+      """
+
     law decoding_never_raises(term),
       ensures: decodes_safely?(term),
       proof: ~LEAN"""
-      rcases CodecProof.decode_safe term with
-        ⟨reason, failed⟩ | ⟨n, bytes, good, decoded⟩ | ⟨n, k, w, size, good, decoded⟩ |
-          ⟨a, d, w, size, good, decoded⟩ | ⟨a, w, size, good, decoded⟩ |
-          ⟨size, es, total, error, good, decoded⟩
-      · simp [«decoding_never_raises:ensures/1», «decodes_safely?/1», failed]
-      · simp [«decoding_never_raises:ensures/1», «decodes_safely?/1», decoded, valid_hll good]
-      · simp [«decoding_never_raises:ensures/1», «decodes_safely?/1», decoded,
-          valid_bloom size good]
-      · simp [«decoding_never_raises:ensures/1», «decodes_safely?/1», decoded,
-          valid_count_min size good]
-      · simp [«decoding_never_raises:ensures/1», «decodes_safely?/1», decoded,
-          valid_min_hash size good]
-      · simp [«decoding_never_raises:ensures/1», «decodes_safely?/1», decoded,
-          valid_misra_gries good]
+      unfold «decoding_never_raises:ensures/1» «decodes_safely?/1»
+      rcases CodecProof.decode_safe term with ⟨reason, failed⟩ | ⟨_, sketch, is, decoded⟩
+      · simp [failed]
+      · simp [decoded, valid_sketch is]
       """
 
     law ecto_hll_round_trips(p, registers),
@@ -177,7 +189,7 @@ defmodule Probably.CodecLawsTest do
       obtain ⟨sum, summed, bound⟩ := CodecProof.checksum_returns (HLLProof.tag n) (HLLProof.bin bytes)
       simp [«ecto_hll_round_trips:ensures/2», «loads_what_it_dumped?/2», hll_eq,
         dump_hll_eq, load_hll_eq, EctoProof.dump_hll (HLLProof.encode_returns summed),
-        EctoProof.load_hll (EctoProof.bits_some _) (HLLProof.decode_fields good bound summed)]
+        EctoProof.load_hll (CodecProof.bits_some _) (HLLProof.decode_fields good bound summed)]
       """
 
     law ecto_bloom_round_trips(blocks, hashes, tree),
@@ -191,7 +203,7 @@ defmodule Probably.CodecLawsTest do
         (Lynx.Term.Bitstring.ofBits (BlocksProof.blockBits w 0 n))
       simp [«ecto_bloom_round_trips:ensures/3», «loads_what_it_dumped?/2», bloom_eq,
         dump_bloom_eq, load_bloom_eq, EctoProof.dump_bloom (BloomProof.encode_returns size summed),
-        EctoProof.load_bloom (EctoProof.bits_some _)
+        EctoProof.load_bloom (CodecProof.bits_some _)
           (BloomProof.decode_fields size good bound summed)]
       """
 
@@ -207,7 +219,7 @@ defmodule Probably.CodecLawsTest do
       simp [-Int.natCast_mul, «ecto_count_min_round_trips:ensures/3», «loads_what_it_dumped?/2», count_min_eq,
         dump_count_min_eq, load_count_min_eq,
         EctoProof.dump_count_min (CountMinProof.encode_returns size summed),
-        EctoProof.load_count_min (EctoProof.bits_some _)
+        EctoProof.load_count_min (CodecProof.bits_some _)
           (CountMinProof.decode_fields size good bound summed)]
       """
 
@@ -223,7 +235,7 @@ defmodule Probably.CodecLawsTest do
       simp [-Int.natCast_mul, «ecto_min_hash_round_trips:ensures/2», «loads_what_it_dumped?/2»,
         min_hash_eq, dump_min_hash_eq, load_min_hash_eq,
         EctoProof.dump_min_hash (MinHashProof.encode_returns size summed),
-        EctoProof.load_min_hash (EctoProof.bits_some _)
+        EctoProof.load_min_hash (CodecProof.bits_some _)
           (MinHashProof.decode_fields size good bound summed)]
       """
 
@@ -243,15 +255,30 @@ defmodule Probably.CodecLawsTest do
       exact found_equal good.distinct perm
       """
 
+    law ecto_reservoir_round_trips(size, total, count, entries),
+      requires: Reservoir.valid?(reservoir(size, total, count, entries)),
+      ensures: loads_what_it_dumped?(Reservoir, reservoir(size, total, count, entries)),
+      proof: ~LEAN"""
+      unfold «ecto_reservoir_round_trips:requires/4» at requires
+      simp only [reservoir_eq, BlocksProof.ok_bind] at requires
+      obtain ⟨n, t, es, rfl, rfl, rfl, rfl, good⟩ := ReservoirProof.good_of_valid requires
+      obtain ⟨encoded, encodes, decodes, some⟩ := ReservoirProof.round_trip good
+      unfold «ecto_reservoir_round_trips:ensures/4» «loads_what_it_dumped?/2»
+      simp only [reservoir_eq, BlocksProof.ok_bind, dump_reservoir_eq, load_reservoir_eq,
+        EctoProof.dump_reservoir encodes, EctoProof.load_reservoir some decodes,
+        Erlang.erlang.«=:=/2_self»]
+      """
+
     # Whatever the column holds, and whichever sketch it is meant for.
     law ecto_load_never_raises(column),
       ensures:
         loads_safely?(HLL, column) and loads_safely?(Bloom, column) and
           loads_safely?(CountMin, column) and loads_safely?(MinHash, column) and
-          loads_safely?(MisraGries, column),
+          loads_safely?(MisraGries, column) and loads_safely?(Reservoir, column),
       proof: ~LEAN"""
       simp [«ecto_load_never_raises:ensures/1», loads_safely_hll, loads_safely_bloom,
-        loads_safely_count_min, loads_safely_min_hash, loads_safely_misra_gries]
+        loads_safely_count_min, loads_safely_min_hash, loads_safely_misra_gries,
+        loads_safely_reservoir]
       """
   end
 end

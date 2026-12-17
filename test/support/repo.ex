@@ -14,6 +14,7 @@ defmodule Probably.DailyStats do
     field :page_views, Probably.CountMin.Ecto, error: 0.005
     field :buyers, Probably.MinHash.Ecto, slots: 256
     field :top_pages, Probably.MisraGries.Ecto, size: 10_000
+    field :sampled_visits, Probably.Reservoir.Ecto, size: 10_000
     timestamps(type: :utc_datetime_usec)
   end
 end
@@ -74,6 +75,17 @@ defmodule Probably.AddTopPages do
   def change do
     alter table(:daily_stats) do
       add :top_pages, :binary
+    end
+  end
+end
+
+defmodule Probably.AddSampledVisits do
+  @moduledoc false
+  use Ecto.Migration
+
+  def change do
+    alter table(:daily_stats) do
+      add :sampled_visits, :binary
     end
   end
 end

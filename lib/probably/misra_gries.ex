@@ -48,13 +48,16 @@ defmodule Probably.MisraGries do
   amounts are, and the error lower.
   """
 
+  import Probably.Item, only: [is_item: 1]
+
   alias __MODULE__
+  alias Probably.Item
 
   @enforce_keys [:size, :counts, :total, :error]
   defstruct [:size, :counts, :total, :error]
 
   @typedoc "An integer of at most 64 bits, or a binary of at most 65,535 bytes."
-  @type item :: integer() | binary()
+  @type item :: Item.t()
 
   @type t :: %MisraGries{
           size: pos_integer(),
@@ -64,16 +67,10 @@ defmodule Probably.MisraGries do
         }
 
   @max_size 65_535
-  @max_bytes 65_535
   # As high as the counters of other sketches go, which is over 72 quadrillion.
   @max_total 2 ** 56 - 1
-  @offset 2 ** 63
 
   defguardp is_size(size) when is_integer(size) and size >= 1 and size <= @max_size
-
-  defguardp is_item(item)
-            when (is_integer(item) and item >= -@offset and item < @offset) or
-                   (is_binary(item) and byte_size(item) <= @max_bytes)
 
   @doc """
   An empty sketch.
@@ -258,39 +255,26 @@ defmodule Probably.MisraGries do
   @doc false
   @spec to_bytes(t()) :: binary()
   def to_bytes(%MisraGries{size: size, counts: counts, total: total, error: error}) do
-    write(:lists.sort(:maps.to_list(counts)), <<size::16, total::64, error::64>>)
+    Item.write(:lists.sort(:maps.to_list(counts)), <<size::16, total::64, error::64>>)
   end
-
-  defp write([{item, count} | entries], bytes) when is_integer(item),
-    do: write(entries, <<bytes::binary, 0, item + @offset::64, count::64>>)
-
-  defp write([{item, count} | entries], bytes) when is_binary(item),
-    do: write(entries, <<bytes::binary, 1, byte_size(item)::16, item::binary, count::64>>)
-
-  defp write([], bytes), do: bytes
 
   # The sketch that `to_bytes/1` wrote, or `:error`.
   @doc false
   @spec from_bytes(binary()) :: {:ok, t()} | :error
   def from_bytes(<<size::16, total::64, error::64, entries::binary>>) do
-    case read(entries, []) do
-      :error -> :error
-      counts -> checked(%MisraGries{size: size, counts: counts, total: total, error: error})
+    case Item.read(entries, []) do
+      :error ->
+        :error
+
+      entries ->
+        counts = :maps.from_list(entries)
+        checked(%MisraGries{size: size, counts: counts, total: total, error: error})
     end
   end
 
   def from_bytes(_), do: :error
 
   defp checked(sketch), do: if(valid?(sketch), do: {:ok, sketch}, else: :error)
-
-  defp read(<<0, item::64, count::64, rest::binary>>, entries),
-    do: read(rest, [{item - @offset, count} | entries])
-
-  defp read(<<1, bytes::16, item::binary-size(bytes), count::64, rest::binary>>, entries),
-    do: read(rest, [{item, count} | entries])
-
-  defp read(<<>>, entries), do: :maps.from_list(entries)
-  defp read(_, _entries), do: :error
 
   defimpl Collectable do
     def into(sketch) do

@@ -18,11 +18,12 @@ defmodule Probably.Codec do
   | `Probably.Bloom` | 2 | bits per item | blocks of 112 bytes, as 16 big-endian words of 56 bits |
   | `Probably.CountMin` | 3 | depth | counters row by row, as big-endian words of 56 bits |
   | `Probably.MinHash` | 4 | none, so 0 | slots, as big-endian words of 56 bits |
-  | `Probably.MisraGries` | 5 | none, so 0 | size in 2 bytes, total and error in 8 bytes each, and then the items in order |
+  | `Probably.MisraGries` | 5 | none, so 0 | size in 2 bytes, total and error in 8 bytes each, and then the items in order, with their counts |
+  | `Probably.Reservoir` | 6 | none, so 0 | size in 2 bytes, total in 8 bytes, and then the items with the random numbers they drew, from high to low |
 
-  All numbers are big-endian. An item of `Probably.MisraGries` is a byte 0 and the
-  integer plus `2 ** 63` in 8 bytes, or a byte 1, the number of bytes of a binary in
-  2 bytes, and the binary. Its count follows in 8 bytes.
+  All numbers are big-endian. An item is a byte 0 and the integer plus `2 ** 63` in 8
+  bytes, or a byte 1, the number of bytes of a binary in 2 bytes, and the binary. The
+  number that belongs to it follows in 8 bytes.
 
   The checksum is `:erlang.phash2({{sketch, parameter}, content}, 2 ** 32)`, with the
   number of the sketch. It must include that, as the contents of several look alike.
@@ -36,7 +37,7 @@ defmodule Probably.Codec do
   """
 
   import Bitwise
-  alias Probably.{Bloom, CountMin, HLL, MinHash, MisraGries}
+  alias Probably.{Bloom, CountMin, HLL, MinHash, MisraGries, Reservoir}
 
   @version 1
   @hll 1
@@ -44,6 +45,7 @@ defmodule Probably.Codec do
   @count_min 3
   @min_hash 4
   @misra_gries 5
+  @reservoir 6
   @phash2x2 1
   @no_hash 0
   @range 4_294_967_296
@@ -54,7 +56,8 @@ defmodule Probably.Codec do
   @max_depth 32
   @max_slots 65_536
 
-  @type sketch :: HLL.t() | Bloom.t() | CountMin.t() | MinHash.t() | MisraGries.t()
+  @type sketch ::
+          HLL.t() | Bloom.t() | CountMin.t() | MinHash.t() | MisraGries.t() | Reservoir.t()
   @type reason :: :invalid | :corrupt | :unsupported_version
 
   @doc "Encodes a sketch."
@@ -86,6 +89,12 @@ defmodule Probably.Codec do
     content = MisraGries.to_bytes(sketch)
     sum = checksum({@misra_gries, 0}, content)
     <<"PRBL", @version, @misra_gries, @no_hash, 0, sum::32, content::binary>>
+  end
+
+  def encode(%Reservoir{} = sketch) do
+    content = Reservoir.to_bytes(sketch)
+    sum = checksum({@reservoir, 0}, content)
+    <<"PRBL", @version, @reservoir, @no_hash, 0, sum::32, content::binary>>
   end
 
   @doc """
@@ -135,6 +144,12 @@ defmodule Probably.Codec do
   def decode(<<"PRBL", @version, @misra_gries, @no_hash, 0, sum::32, content::binary>>) do
     if checksum({@misra_gries, 0}, content) == sum,
       do: sketch_or_corrupt(MisraGries.from_bytes(content)),
+      else: {:error, :corrupt}
+  end
+
+  def decode(<<"PRBL", @version, @reservoir, @no_hash, 0, sum::32, content::binary>>) do
+    if checksum({@reservoir, 0}, content) == sum,
+      do: sketch_or_corrupt(Reservoir.from_bytes(content)),
       else: {:error, :corrupt}
   end
 

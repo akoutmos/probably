@@ -2,20 +2,25 @@ module
 
 public import BlocksBytes
 public import FieldLemmas
-public import MapLemmas
+public import EntryLemmas
+public import KeptLemmas
+public import Elixir.Probably.Item
 public import Lynx.Modules.Erlang.lists
 public meta import Lean.Elab.Tactic
 
 @[expose] public section
 
-namespace MisraGriesProof
-open Lynx Lynx.Term.Bitstring EntriesProof Elixir.Probably.MisraGries
+namespace KeptProof
+open Lynx Lynx.Term.Bitstring EntriesProof Elixir.Probably.Item
 open BlocksProof (Whole whole_segment whole_tail)
 open CodecProof (field segment bits_bin)
 
-/-! The bits of items and their counts, in the order they are stored. -/
+/-! The bits of items that are stored themselves, each with a number. -/
 
-/-- An entry: what kind of item, the item, and its count. -/
+/-- Entries of which every item can be stored. -/
+def Items (es : Entries) : Prop := ∀ e ∈ es, Item e.1
+
+/-- An entry: what kind of item, the item, and its number. -/
 def entryBits (e : Term × Nat) : List Bool :=
   match e.1 with
   | .integer n => integerBits 0 8 false ++ (integerBits (n + 9223372036854775808) 64 false ++
@@ -40,18 +45,22 @@ theorem entry_whole {e : Term × Nat} (is : Item e.1) : Whole (entryBits e) := b
     simp only [entryBits, Whole, List.length_append, integerBits_length] at this ⊢
     omega
 
-theorem content_whole {es : Entries} (counters : Counters es) : Whole (contentBits es) := by
+theorem content_whole {es : Entries} (items : Items es) : Whole (contentBits es) := by
   induction es with
   | nil => rfl
   | cons e es ih =>
-    have first := entry_whole (counters e List.mem_cons_self).1
-    have rest := ih fun f mem => counters f (List.mem_cons_of_mem _ mem)
+    have first := entry_whole (items e List.mem_cons_self)
+    have rest := ih fun f mem => items f (List.mem_cons_of_mem _ mem)
     simp only [contentBits, List.flatMap_cons, Whole, List.length_append] at *
     omega
 
 /-! Writing. -/
 
-theorem write_returns (es : Entries) : ∀ bits : List Bool, Counters es → Whole bits →
+theorem ok_bind (value : Term) (next : Term → Except Lynx.Exception Term) :
+    (Except.ok value >>= next) = next value := by
+  simp only [bind, Except.bind]
+
+theorem write_returns (es : Entries) : ∀ bits : List Bool, Items es → Whole bits →
     «write/2» (pairs es) (ofBits bits) = .ok (ofBits (bits ++ contentBits es)) := by
   have w8 := fun v : Int => segment v 8
   have w16 := fun v : Int => segment v 16
@@ -60,13 +69,13 @@ theorem write_returns (es : Entries) : ∀ bits : List Bool, Counters es → Who
   induction es with
   | nil => intro bits _ _; rw [«write/2».eq_def]; simp [pairs, contentBits]
   | cons e es ih =>
-    intro bits counters whole
+    intro bits items whole
     obtain ⟨item, count⟩ := e
-    have is := (counters _ List.mem_cons_self).1
+    have is := items _ List.mem_cons_self
     have first := entry_whole is
     have more : Whole (bits ++ entryBits (item, count)) := by
       simp only [Whole, List.length_append] at *; omega
-    have rest := ih _ (fun f mem => counters f (List.mem_cons_of_mem _ mem)) more
+    have rest := ih _ (fun f mem => items f (List.mem_cons_of_mem _ mem)) more
     rw [«write/2».eq_def]
     simp only [pairs, List.map_cons, Term.list] at rest ⊢
     rcases is with ⟨n, same, _⟩ | ⟨bytes, same, _⟩ <;> simp only at same <;> subst same
@@ -125,28 +134,26 @@ theorem read_binary {bytes : List UInt8} {count : Nat} (short : bytes.length ≤
   rw [«read/2».eq_def]
   simp only [f1, f2, f3, extract_some, matchTail_bits, binary_field, whole_tail whole]
 
-theorem read_returns (es : Entries) : ∀ read : Entries, Counters es → (∀ e ∈ es, e.2 < 2 ^ 64) →
-    «read/2» (ofBits (contentBits es)) (pairs read) =
-      .ok (.map (enc (putAll [] (es.reverse ++ read)))) := by
+theorem read_returns (es : Entries) : ∀ read : Entries, Items es → (∀ e ∈ es, e.2 < 2 ^ 64) →
+    «read/2» (ofBits (contentBits es)) (pairs read) = .ok (pairs (es.reverse ++ read)) := by
   induction es with
   | nil =>
     intro read _ _
-    have made := from_list_returns read
     have none : matchInteger (ofBits []) (.integer 8) 1 Bool.false Bool.false = none := by
       simp [matchInteger, ofBits]
       decide
     rw [show contentBits [] = [] from rfl, «read/2».eq_def]
     simp only [none, extract_none]
-    exact made
+    rfl
   | cons e es ih =>
-    intro read counters small
+    intro read items small
     obtain ⟨item, count⟩ := e
     have small' : count < 2 ^ 64 := small _ List.mem_cons_self
-    have is := (counters _ List.mem_cons_self).1
-    have counters' : Counters es := fun f mem => counters f (List.mem_cons_of_mem _ mem)
-    have rest := ih ((item, count) :: read) counters'
+    have is := items _ List.mem_cons_self
+    have items' : Items es := fun f mem => items f (List.mem_cons_of_mem _ mem)
+    have rest := ih ((item, count) :: read) items'
       fun f mem => small f (List.mem_cons_of_mem _ mem)
-    have whole := content_whole counters'
+    have whole := content_whole items'
     rw [List.reverse_cons, List.append_assoc]
     simp only [pairs, List.map_cons, Term.list] at rest ⊢
     simp only [contentBits, List.flatMap_cons] at rest whole ⊢
@@ -162,11 +169,14 @@ theorem read_returns (es : Entries) : ∀ read : Entries, Counters es → (∀ e
       simp only [entryBits, length, List.append_assoc]
       exact (read_binary short small' whole _).trans rest
 
+theorem pairs_not_error (es : Entries) : pairs es ≠ .atom "error" := by
+  cases es <;> exact nofun
+
 /-! Reading any bytes at all. -/
 
-/-- What reading may return: a map of counters, valid or not, or an error. -/
+/-- What reading may return: entries of any kind, or an error. -/
 def Read (result : Except Exception Term) : Prop :=
-  result = .ok (.atom "error") ∨ ∃ es : Entries, result = .ok (.map (enc (putAll [] es)))
+  result = .ok (.atom "error") ∨ ∃ es : Entries, result = .ok (pairs es)
 
 theorem read_branches (first : (Unit → Except Exception Term) → Except Exception Term)
     (others : Unit → Except Exception Term) (rest : Read (others ()))
@@ -238,7 +248,7 @@ theorem read_safe (n : Nat) : ∀ (bits : List Bool) (read : Entries), bits.leng
     rw [«read/2».eq_def]
     branches
     · split
-      · exact .inr ⟨read, from_list_returns read⟩
+      · exact .inr ⟨read, rfl⟩
       · exact .inl rfl
     · intro label last
       branches
@@ -272,4 +282,4 @@ theorem read_safe (n : Nat) : ∀ (bits : List Bool) (read : Entries), bits.leng
         exact ih b3.length (by omega) b3 ((.integer ((item : Int) - 9223372036854775808), times) ::
           read) (Nat.le_refl _)
 
-end MisraGriesProof
+end KeptProof

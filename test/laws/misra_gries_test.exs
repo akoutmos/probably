@@ -63,7 +63,7 @@ defmodule Probably.MisraGriesLawsTest do
     do: count >= least and at_least?(entries, least)
 
   laws "MisraGries" do
-    postlude ["misra_gries/lemmas", "misra_gries/postlude"]
+    postlude ["kept/lemmas", "misra_gries/lemmas", "misra_gries/postlude"]
 
     # Reached only for items, sizes and totals that the laws rule out.
     cutoff(&ArgumentError.exception/1)

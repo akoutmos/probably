@@ -57,11 +57,6 @@ theorem find_of_look {es : Entries} (counters : Counters es) (x : Term) :
     have := (counters e mem).2
     simp [show e.2 ≠ 0 by omega]
 
-theorem Item.canonical {t : Term} (is : Item t) : t.Canonical := by
-  rcases is with ⟨n, rfl, _⟩ | ⟨bytes, rfl, _⟩
-  · exact .integer _
-  · exact .bitstring _ _ _
-
 theorem perm_of_look {es fs : Entries} (distinctE : Distinct es) (distinctF : Distinct fs)
     (countersE : Counters es) (countersF : Counters fs) (same : ∀ x, look es x = look fs x) :
     es.Perm fs := by
