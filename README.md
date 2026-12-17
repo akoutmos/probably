@@ -140,9 +140,15 @@ Prefer a row per day or per customer to one large filter.
 
 ## Development
 
-Running the laws needs [Elan](https://github.com/leanprover/elan), Lean's toolchain manager. The
-first run compiles Lynx's Lean code, which takes several minutes. Users of the library need
-neither.
+Without Lean, everything but the proofs runs with:
+
+```console
+LAWS=0 mix deps.get
+LAWS=0 mix test test/probably
+```
+
+The proofs need [Elan](https://github.com/leanprover/elan), Lean's toolchain manager. The first run
+compiles Lynx's Lean code, which takes a few minutes. Users of the library need neither.
 
 ```console
 mix test --exclude laws        # fast tests

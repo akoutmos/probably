@@ -124,7 +124,8 @@ Made while building, and open to change:
 
 - [ ] The laws have only run on Elixir 1.20.5 with OTP 29.1.2. The database tests have run on
       PostgreSQL 18, and on 16 before Bloom filters were added.
-- [ ] No CI, no benchmarks of HLL, no published docs.
+- [ ] No benchmarks of HLL, no published docs.
+- [ ] CI has not run on GitHub yet. Its steps were run one by one on macOS.
 - [ ] Merging a Count-Min or Misra-Gries sketch into a column twice counts it twice. `merge/5` cannot tell, so the
       docs say to record which batches went in. A helper for that could be worth having.
 - [ ] Counters take 7 bytes however low they are, so sketches with few items are mostly zeros.
@@ -178,8 +179,9 @@ are out of scope: their answers are exact, and only their running time is random
 - [x] Run the PostgreSQL tests: done on 2026-12-17, on PostgreSQL 18.6.
 - [x] Choose a license: MIT, decided 2026-12-16.
 - [ ] Settle the name. `probably` was free on Hex on 2026-12-16.
-- [ ] Add CI: fast tests on Elixir 1.18, 1.19 and 1.20, laws on one version, and PostgreSQL as a
-      service.
+- [x] Add CI: `.github/workflows/main.yml`, written on 2026-12-17. It runs the tests with PostgreSQL
+      on Elixir 1.18, 1.19 and 1.20, the laws on the versions in `.tool-versions`, and checks
+      formatting and warnings, also without Ecto.
 
 ### 1. Bloom filter: done
 
@@ -228,7 +230,9 @@ Lynx 0.4.0 is weeks old, and both 0.3.0 and 0.4.0 list breaking changes. Keep it
 ### Setup
 
 Install [Elan](https://github.com/leanprover/elan), which reads `lean-toolchain`. The first
-`mix test` compiles Lynx's Lean code, which took about seven minutes. `mix help Lynx` prints a
+`mix test` compiles Lynx's Lean code, which took about seven minutes on a small cloud machine and 90
+seconds on an Apple M5 Pro. That is so even with `--exclude laws`, as compiling Lynx needs Lean.
+`LAWS=0 mix test test/probably` leaves Lynx out, which is what CI does. `mix help Lynx` prints a
 full guide.
 
 ```console

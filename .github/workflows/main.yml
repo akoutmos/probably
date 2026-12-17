@@ -1,0 +1,138 @@
+name: Probably CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+permissions:
+  contents: read
+
+# A new push to a pull request replaces the run before it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  static_analysis:
+    name: Static Analysis
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+      - name: Set up Elixir
+        uses: erlef/setup-beam@v1
+        with:
+          version-file: .tool-versions
+          version-type: strict
+      - name: Install dependencies
+        run: mix deps.get --check-locked
+      - name: Mix Formatter
+        run: mix format --check-formatted
+      - name: Check for unused dependencies in mix.lock
+        run: mix deps.unlock --check-unused
+      - name: Check for compiler warnings
+        run: mix compile --warnings-as-errors
+      # Ecto is optional, so the library must also compile for those who do not have it
+      - name: Check for compiler warnings without Ecto
+        env:
+          MIX_ENV: prod
+        run: mix compile --no-optional-deps --warnings-as-errors
+
+  unit_test:
+    name: Tests (Elixir ${{ matrix.version.elixir }}, OTP ${{ matrix.version.otp }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    strategy:
+      fail-fast: false
+      matrix:
+        version:
+          - otp: "27"
+            elixir: "1.18"
+          - otp: "28"
+            elixir: "1.19"
+          - otp: "29"
+            elixir: "1.20"
+
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      MIX_ENV: test
+      # Leaves out Lynx, which needs Lean. The laws have a job of their own
+      LAWS: "0"
+      DATABASE_URL: ecto://postgres:postgres@localhost/probably_test
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+      - name: Set up Elixir
+        uses: erlef/setup-beam@v1
+        with:
+          elixir-version: ${{ matrix.version.elixir }}
+          otp-version: ${{ matrix.version.otp }}
+      - name: Install dependencies
+        run: mix deps.get --check-locked
+      - name: ExUnit tests
+        run: mix test test/probably --warnings-as-errors
+
+  laws:
+    name: Laws
+    # The cache below holds a program built for this image, so do not use ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    env:
+      MIX_ENV: test
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+      # Proofs are about compiled code, so they need exactly these versions
+      - name: Set up Elixir
+        uses: erlef/setup-beam@v1
+        with:
+          version-file: .tool-versions
+          version-type: strict
+      # Elan downloads the version of Lean in lean-toolchain when it is first used
+      - name: Install Elan
+        run: |
+          curl -sSfL https://elan.lean-lang.org/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Install dependencies
+        run: mix deps.get --check-locked
+      # Must come after installing dependencies, which replaces the folder of Lynx
+      - name: Restore the Lean build of Lynx
+        id: lean
+        uses: actions/cache/restore@v6
+        with:
+          path: deps/lynx/Lean/.lake
+          key: lynx-ubuntu-24.04-${{ hashFiles('lean-toolchain', 'mix.lock') }}
+          restore-keys: lynx-ubuntu-24.04-
+      - name: Compile dependencies
+        run: mix deps.compile
+      # Right away, so that a law that fails does not cost the build
+      - name: Save the Lean build of Lynx
+        if: ${{ steps.lean.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: deps/lynx/Lean/.lake
+          key: ${{ steps.lean.outputs.cache-primary-key }}
+      - name: Prove the laws
+        env:
+          LYNX_CACHE: "0"
+        run: mix test --only laws --warnings-as-errors
