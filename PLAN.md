@@ -37,6 +37,8 @@ Made while building, and open to change:
 | HLL uses Ertl's improved estimator | No bias tables, no `log`, no switch between small and large counts |
 | HLL registers are one byte each, in a binary | Constant-time reads, cheap merges and simple proofs. Costs 16 KB at precision 14 instead of 12 KB |
 | `Ecto.ParameterizedType` rather than `Ecto.Type` | Precision differs per field |
+| An empty column only takes a sketch of the size its options ask for | The first sketch decides which ones merge later. A wrong one used to be stored, and then refused every right one |
+| Bloom columns are sized by `:items` and `:error_rate`, like `new/2` | Nobody knows block counts by heart. It makes the sizes `new/2` gives part of the storage format, so a test pins them |
 | `cast` accepts sketch structs only, never bytes | Cast input comes from outside, so bytes would let a form submission forge a sketch |
 | Ecto is optional | The core stays free of dependencies |
 | Bloom filters are blocked: an item only touches one block of 896 bits | Twice as fast to add to, as one small tuple is copied. Costs 2% more bits at an error rate of 1%, 8% at 0.01%, which `new/2` adds |
@@ -51,8 +53,8 @@ Made while building, and open to change:
 | `lib/probably/hll.ex` | HyperLogLog: `new`, `add`, `add_all`, `add_hash`, `merge`, `estimate`, `valid?`, plus `Collectable` and `Inspect` |
 | `lib/probably/bloom.ex` | Bloom filter: `new`, `sized`, `add`, `add_all`, `add_hash`, `member?`, `member_hash?`, `merge`, `valid?`, plus `Collectable` and `Inspect` |
 | `lib/probably/codec.ex` | Versioned binary format with a checksum, for both sketches |
-| `lib/probably/ecto.ex` | Ecto type, and `merge/5` with a row lock and optional create-if-missing |
-| `test/laws/{hll,bloom,codec}_test.exs` | The 8, 13 and 5 laws and their proofs |
+| `lib/probably/ecto.ex` | Ecto type for both sketches, and `merge/5` with a row lock and optional create-if-missing |
+| `test/laws/{hll,bloom,codec}_test.exs` | The 8, 13 and 6 laws and their proofs |
 | `test/laws/{hll,bloom}/lemmas/*.lean` | What sketches look like and when they are valid. Shared with the codec laws |
 | `test/laws/*/postlude/*.lean` | The other lemmas of each group |
 | `bench/*.exs` | Timings of Bloom filters, and of the ways considered to hold their bits |
@@ -60,17 +62,21 @@ Made while building, and open to change:
 
 ### Evidence so far
 
-- All 26 laws verify in under 15 seconds. Lean's own kernel and its two bundled independent
+- All 27 laws verify in under 15 seconds. Lean's own kernel and its two bundled independent
   checkers accept them.
 - Eight deliberate bugs in HLL's merge, register update, rank, checksum and decoder were each
-  rejected, and so were 14 in the Bloom filter, the decoder and the Ecto type.
-- The fast tests pass on Elixir 1.18.4, 1.19.4 and 1.20.5.
+  rejected, and so were 14 in the Bloom filter, the decoder and the Ecto type. Of 13 more in the
+  Ecto type, the laws rejected 3 and the tests the others, one of them after adding a test.
+- The fast tests and the database tests pass on Elixir 1.18.4, 1.19.4 and 1.20.5.
 - Bloom filters have the error rate they were made for, from 10% down to 0.0001%.
 - Timings of a Bloom filter for a million items at 1%, on an Apple M5 Pro, hashing included: 240 ns
   to add, 70 ns to look up, 1.3 ms to merge, 1.8 ms to encode, 7.5 ms to decode. It takes 1.5 MB in
   memory and 1.2 MB encoded.
-- 200 merges into one PostgreSQL row, 20 at a time, lose nothing. Without the lock, the
-  concurrency tests failed on three runs out of three.
+- 200 merges into one PostgreSQL row, 20 at a time, lose nothing, for either sketch. Without the
+  lock, the concurrency tests fail.
+- Merging 100 new items into a Bloom column takes 0.8 ms for a filter of 10,000 items, 2.8 ms for
+  100,000 and 18 ms for a million, with PostgreSQL 18 on the same Apple M5 Pro. PostgreSQL does not
+  compress a half-full filter. It stores one that is 1% full in an eighth of the space.
 - Rough timings at precision 14, on a two-core cloud machine: merge 0.4 ms, estimate 0.7 ms,
   encode 0.01 ms, decode 0.04 ms, and under 1 µs per item added in batches of 1,000 or more.
 - A precision-14 sketch is 16,396 bytes. PostgreSQL compressed it to 0.5 KB for 100 items and
@@ -78,10 +84,11 @@ Made while building, and open to change:
 
 ### Known gaps
 
-- [ ] The laws have only run on Elixir 1.20.5 with OTP 29.1.2, and the database tests only on
-      PostgreSQL 16, before Bloom filters were added.
+- [ ] The laws have only run on Elixir 1.20.5 with OTP 29.1.2. The database tests have run on
+      PostgreSQL 18, and on 16 before Bloom filters were added.
 - [ ] No CI, no benchmarks of HLL, no published docs.
-- [ ] Bloom filters cannot be Ecto columns. `Probably.Ecto` refuses to load one.
+- [ ] A stored sketch cannot change size. The row keeps its old size until its column is emptied
+      and filled again.
 - [ ] The laws cover `add/2` and `add_all/2`, not the `Collectable` path around them.
 - [ ] `Bloom.new/2` is tested only, as computing a size takes floats. The laws start at `sized/2`.
 - [ ] `estimate/1` is tested only. Its loops over floats have no termination proof.
@@ -125,7 +132,7 @@ are out of scope: their answers are exact, and only their running time is random
 
 ### 0. Housekeeping
 
-- [ ] Run the PostgreSQL tests on your machine (commands below). Everything else has run.
+- [x] Run the PostgreSQL tests: done on 2026-12-17, on PostgreSQL 18.6.
 - [x] Choose a license: MIT, decided 2026-12-16.
 - [ ] Settle the name. `probably` was free on Hex on 2026-12-16.
 - [ ] Add CI: fast tests on Elixir 1.18, 1.19 and 1.20, laws on one version, and PostgreSQL as a
@@ -145,8 +152,9 @@ The second sketch is the time to do this, not before.
       every operation will not fit, since a static filter has no `add`, for example.
 - [x] `Probably.Codec` handles both sketches, with ordinary function clauses rather than
       `module.decode(...)`, because dynamic calls put the code at a harder level in Lynx.
-- [ ] Do the same for `Probably.Ecto`, which names `Probably.HLL` directly. Its options become
-      specific to each sketch, and `load/3` must keep refusing a sketch of another kind.
+- [x] `Probably.Ecto` does too, since 2026-12-17. Options are specific to each sketch. A new one
+      needs clauses for `init`, `fits?`, `misfit` and `merged`. Loading and dumping only compare the
+      kind, so their lemmas in `EctoLemmas.lean` need a case each.
 - [ ] Move the Lean lemmas that mention no sketch into a shared directory. `hash_returns` and
       `proper_list` are now written twice. `postlude` takes a list of directories, which is how the
       codec laws use the lemmas of both sketches.

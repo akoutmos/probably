@@ -26,4 +26,14 @@ theorem valid_bloom {n k : Nat} {w : BloomProof.Bits} (size : BloomProof.Size n 
   unfold «valid?/1»
   simp [Term.getMapKeys, BloomProof.valid_of_good size good]
 
+theorem loads_safely (kind column : Term) :
+    «loads_safely?/2» kind column = .ok Term.true := by
+  unfold «loads_safely?/2»
+  rcases EctoProof.load_safe kind column (loader := .atom "nil") with
+    ⟨rfl, loaded⟩ | loaded | ⟨n, bytes, rfl, good, loaded⟩ | ⟨n, k, w, rfl, size, good, loaded⟩
+  · simp [loaded]
+  · simp [loaded, Term.true]
+  · simp [loaded, Term.getMapKeys, Erlang.erlang.«and/2», Term.true, valid_hll good]
+  · simp [loaded, Term.getMapKeys, Erlang.erlang.«and/2», Term.true, valid_bloom size good]
+
 end Elixir.Probably.CodecLawsTest

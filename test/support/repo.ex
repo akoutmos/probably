@@ -8,6 +8,7 @@ defmodule Probably.DailyStats do
   schema "daily_stats" do
     field :day, :date
     field :visitors, Probably.Ecto, sketch: Probably.HLL, precision: 12
+    field :seen_events, Probably.Ecto, sketch: Probably.Bloom, items: 10_000
     timestamps(type: :utc_datetime_usec)
   end
 end
@@ -23,5 +24,16 @@ defmodule Probably.CreateDailyStats do
     end
 
     create unique_index(:daily_stats, [:day])
+  end
+end
+
+# A migration of its own, as test databases from before Bloom filters exist.
+defmodule Probably.AddSeenEvents do
+  use Ecto.Migration
+
+  def change do
+    alter table(:daily_stats) do
+      add :seen_events, :binary
+    end
   end
 end

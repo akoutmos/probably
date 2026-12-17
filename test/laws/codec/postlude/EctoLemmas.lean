@@ -5,50 +5,99 @@ public import Elixir.Probably.Ecto
 
 @[expose] public section
 
-namespace HLLProof
-open Lynx Lynx.Term.Bitstring CodecProof Elixir.Probably.HLL Elixir.Probably.Codec Elixir.Probably.Ecto
+namespace EctoProof
+open Lynx Lynx.Term.Bitstring CodecProof Elixir.Probably.Codec Elixir.Probably.Ecto
+open HLLProof (sk bin)
+open BloomProof (filter Bits Size blockBits)
 
-theorem dump_returns {n sum : Nat} {bytes : List UInt8} {dumper params : Term}
-    (summed : «checksum/2» (.integer n) (bin bytes) = .ok (.integer sum)) :
-    «dump/3» (sk (.integer n) (bin bytes)) dumper params =
-      .ok (.tuple #[.atom "ok", ofBits (fields 1 n sum (toBits ⟨bytes.toArray⟩ 0))]) := by
+/-! Columns of either sketch. Loading and dumping only look at which one the
+options of the field name. -/
+
+abbrev options (kind : Term) : Term := .map [(.atom "sketch", kind)]
+abbrev hll : Term := .atom "Elixir.Probably.HLL"
+abbrev bloom : Term := .atom "Elixir.Probably.Bloom"
+
+theorem dump_hll {p registers dumper encoded : Term}
+    (encodes : «encode/1» (sk p registers) = .ok encoded) :
+    «dump/3» (sk p registers) dumper (options hll) = .ok (.tuple #[.atom "ok", encoded]) := by
   unfold «dump/3»
-  simp [Term.getMapKeys, encode_returns summed]
+  simp [Term.getMapKeys, encodes, Erlang.erlang.«and/2», Term.true]
 
-theorem load_fields {n sum : Nat} {bytes : List UInt8} {loader params : Term} (good : Good n bytes)
-    (bound : sum < 2 ^ 32)
-    (summed : «checksum/2» (.integer n) (bin bytes) = .ok (.integer sum)) :
-    «load/3» (ofBits (fields 1 n sum (toBits ⟨bytes.toArray⟩ 0))) loader params =
-      .ok (.tuple #[.atom "ok", sk (.integer n) (bin bytes)]) := by
-  have decoded := decode_fields good bound summed
-  unfold «load/3»
-  unfold ofBits at decoded ⊢
-  simp [decoded, Term.getMapKeys]
+theorem dump_bloom {n k : Nat} {w : Bits} {dumper encoded : Term}
+    (encodes : «encode/1» (filter n k w) = .ok encoded) :
+    «dump/3» (filter n k w) dumper (options bloom) = .ok (.tuple #[.atom "ok", encoded]) := by
+  unfold «dump/3»
+  simp [Term.getMapKeys, encodes, Erlang.erlang.«and/2», Term.true]
 
-theorem load_safe (column : Term) {loader params : Term} :
-    (column = .atom "nil" ∧
-        «load/3» column loader params = .ok (.tuple #[.atom "ok", .atom "nil"])) ∨
-      «load/3» column loader params = .ok (.atom "error") ∨
-      ∃ (n : Nat) (bytes : List UInt8), Good n bytes ∧
-        «load/3» column loader params = .ok (.tuple #[.atom "ok", sk (.integer n) (bin bytes)]) := by
+/-- What loading a column of a given kind may return. -/
+def Loads (kind column : Term) (result : Except Exception Term) : Prop :=
+  (column = .atom "nil" ∧ result = .ok (.tuple #[.atom "ok", .atom "nil"])) ∨
+    result = .ok (.atom "error") ∨
+    (∃ (n : Nat) (bytes : List UInt8), kind = hll ∧ HLLProof.Good n bytes ∧
+      result = .ok (.tuple #[.atom "ok", sk (.integer n) (bin bytes)])) ∨
+    ∃ (n k : Nat) (w : Bits), kind = bloom ∧ Size n k ∧ BloomProof.Good w ∧
+      result = .ok (.tuple #[.atom "ok", filter n k w])
+
+theorem other_kind {name : String} {kind : Term} (other : ¬kind = .atom name) :
+    Erlang.erlang.«=:=/2» (.atom name) kind = .ok Term.false := by
+  simp [Erlang.erlang.«=:=/2», other]
+
+theorem load_safe (kind column : Term) {loader : Term} :
+    Loads kind column («load/3» column loader (options kind)) := by
   by_cases none : column = .atom "nil"
   · subst none; exact .inl ⟨rfl, by simp [«load/3»]⟩
   · rcases decode_safe column with
-      ⟨reason, failed⟩ | ⟨n, bytes, good, decoded⟩ | ⟨n, k, w, _, _, decoded⟩
+      ⟨reason, failed⟩ | ⟨n, bytes, good, decoded⟩ | ⟨n, k, w, size, good, decoded⟩
     · refine .inr (.inl ?_)
       unfold «load/3»
       split
       · rename_i eq; simp_all
-      · simp [failed]
-    · refine .inr (.inr ⟨n, bytes, good, ?_⟩)
-      unfold «load/3»
-      split
-      · rename_i eq; simp_all
-      · simp [decoded, Term.getMapKeys]
-    · refine .inr (.inl ?_)
-      unfold «load/3»
-      split
-      · rename_i eq; simp_all
-      · simp [decoded, Term.getMapKeys]
+      · simp [failed, Term.getMapKeys]
+    · by_cases same : kind = hll
+      · refine .inr (.inr (.inl ⟨n, bytes, same, good, ?_⟩))
+        subst same
+        unfold «load/3»
+        split
+        · rename_i eq; simp_all
+        · simp [decoded, Term.getMapKeys, Erlang.erlang.«and/2», Term.true]
+      · refine .inr (.inl ?_)
+        unfold «load/3»
+        split
+        · rename_i eq; simp_all
+        · simp [decoded, Term.getMapKeys, other_kind same, Erlang.erlang.«and/2», Term.true,
+            Term.false]
+    · by_cases same : kind = bloom
+      · refine .inr (.inr (.inr ⟨n, k, w, same, size, good, ?_⟩))
+        subst same
+        unfold «load/3»
+        split
+        · rename_i eq; simp_all
+        · simp [decoded, Term.getMapKeys, Erlang.erlang.«and/2», Term.true]
+      · refine .inr (.inl ?_)
+        unfold «load/3»
+        split
+        · rename_i eq; simp_all
+        · simp [decoded, Term.getMapKeys, other_kind same, Erlang.erlang.«and/2», Term.true,
+            Term.false]
 
-end HLLProof
+theorem load_hll {n sum : Nat} {bytes : List UInt8} {loader : Term} (good : HLLProof.Good n bytes)
+    (bound : sum < 2 ^ 32)
+    (summed : «checksum/2» (.integer n) (bin bytes) = .ok (.integer sum)) :
+    «load/3» (ofBits (fields 1 n sum (toBits ⟨bytes.toArray⟩ 0))) loader (options hll) =
+      .ok (.tuple #[.atom "ok", sk (.integer n) (bin bytes)]) := by
+  have decoded := HLLProof.decode_fields good bound summed
+  unfold «load/3»
+  unfold ofBits at decoded ⊢
+  simp [decoded, Term.getMapKeys, Erlang.erlang.«and/2», Term.true]
+
+theorem load_bloom {n k sum : Nat} {w : Bits} {loader : Term} (size : Size n k)
+    (good : BloomProof.Good w) (bound : sum < 2 ^ 32)
+    (summed : «checksum/2» (.integer k) (ofBits (blockBits w 0 n)) = .ok (.integer sum)) :
+    «load/3» (ofBits (fields 2 k sum (blockBits w 0 n))) loader (options bloom) =
+      .ok (.tuple #[.atom "ok", filter n k w]) := by
+  have decoded := BloomProof.decode_fields size good bound summed
+  unfold «load/3»
+  unfold ofBits at decoded ⊢
+  simp [decoded, Term.getMapKeys, Erlang.erlang.«and/2», Term.true]
+
+end EctoProof

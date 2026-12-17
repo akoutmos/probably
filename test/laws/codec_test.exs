@@ -18,15 +18,16 @@ defmodule Probably.CodecLawsTest do
     end
   end
 
-  defp loads_what_it_dumped?(hll) do
-    {:ok, column} = Probably.Ecto.dump(hll, nil, nil)
-    Probably.Ecto.load(column, nil, nil) === {:ok, hll}
+  # All that loading and dumping look at is which sketch the options name.
+  defp loads_what_it_dumped?(kind, sketch) do
+    {:ok, column} = Probably.Ecto.dump(sketch, nil, %{sketch: kind})
+    Probably.Ecto.load(column, nil, %{sketch: kind}) === {:ok, sketch}
   end
 
-  defp loads_safely?(column) do
-    case Probably.Ecto.load(column, nil, nil) do
+  defp loads_safely?(kind, column) do
+    case Probably.Ecto.load(column, nil, %{sketch: kind}) do
       {:ok, nil} -> column === nil
-      {:ok, hll} -> HLL.valid?(hll)
+      {:ok, %^kind{} = sketch} -> valid?(sketch)
       :error -> true
     end
   end
@@ -81,27 +82,36 @@ defmodule Probably.CodecLawsTest do
           valid_bloom size good]
       """
 
-    law ecto_column_round_trips(p, registers),
+    law ecto_hll_round_trips(p, registers),
       requires: HLL.valid?(hll(p, registers)),
-      ensures: loads_what_it_dumped?(hll(p, registers)),
+      ensures: loads_what_it_dumped?(HLL, hll(p, registers)),
       proof: ~LEAN"""
-      unfold «ecto_column_round_trips:requires/2» at requires
+      unfold «ecto_hll_round_trips:requires/2» at requires
       simp only [hll_eq, BloomProof.ok_bind] at requires
       obtain ⟨n, bytes, rfl, rfl, good⟩ := HLLProof.good_of_valid requires
       obtain ⟨sum, summed, bound⟩ := CodecProof.checksum_returns n (HLLProof.bin bytes)
-      simp [«ecto_column_round_trips:ensures/2», «loads_what_it_dumped?/1», hll_eq,
-        HLLProof.dump_returns summed, HLLProof.load_fields good bound summed]
+      simp [«ecto_hll_round_trips:ensures/2», «loads_what_it_dumped?/2», hll_eq,
+        EctoProof.dump_hll (HLLProof.encode_returns summed),
+        EctoProof.load_hll good bound summed]
       """
 
-    law ecto_load_never_raises(column),
-      ensures: loads_safely?(column),
+    law ecto_bloom_round_trips(blocks, hashes, tree),
+      requires: Bloom.valid?(bloom(blocks, hashes, tree)),
+      ensures: loads_what_it_dumped?(Bloom, bloom(blocks, hashes, tree)),
       proof: ~LEAN"""
-      rcases HLLProof.load_safe column (loader := .atom "nil") (params := .atom "nil") with
-        ⟨rfl, loaded⟩ | loaded | ⟨n, bytes, good, loaded⟩
-      · simp [«ecto_load_never_raises:ensures/1», «loads_safely?/1», loaded]
-      · simp [«ecto_load_never_raises:ensures/1», «loads_safely?/1», loaded]
-      · simp [«ecto_load_never_raises:ensures/1», «loads_safely?/1», loaded,
-          HLLProof.valid_of_good good]
+      unfold «ecto_bloom_round_trips:requires/3» at requires
+      simp only [bloom_eq, BloomProof.ok_bind] at requires
+      obtain ⟨n, k, w, rfl, rfl, rfl, size, good⟩ := BloomProof.good_of_valid requires
+      obtain ⟨sum, summed, bound⟩ := CodecProof.checksum_returns k
+        (Lynx.Term.Bitstring.ofBits (BloomProof.blockBits w 0 n))
+      simp [«ecto_bloom_round_trips:ensures/3», «loads_what_it_dumped?/2», bloom_eq,
+        EctoProof.dump_bloom (BloomProof.encode_returns size summed),
+        EctoProof.load_bloom size good bound summed]
       """
+
+    # Whatever the column holds, and whichever sketch it is meant for.
+    law ecto_load_never_raises(kind, column),
+      ensures: loads_safely?(kind, column),
+      proof: ~LEAN"exact loads_safely _ _"
   end
 end

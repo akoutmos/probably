@@ -2,7 +2,7 @@ defmodule Probably.BloomTest do
   use ExUnit.Case, async: true
   doctest Probably.Bloom
 
-  alias Probably.{Bloom, Codec, HLL}
+  alias Probably.{Bloom, Codec}
 
   # One more or one less block than fills the tree's levels, and a few between.
   @sizes [1, 2, 31, 32, 33, 1023, 1024, 1025, 1057, 32_768, 32_769, 33_793]
@@ -98,6 +98,24 @@ defmodule Probably.BloomTest do
     assert inspect(Bloom.sized(2, 7)) == "#Probably.Bloom<bits: 1792, hashes: 7>"
   end
 
+  # Columns hold filters of the size `new/2` gave when they were made, and filters
+  # of another size do not merge with them. If this test fails, no stored filter
+  # can be added to any more.
+  test "the sizes never change" do
+    for {items, rate, blocks, hashes} <- [
+          {1, 0.01, 1, 7},
+          {1_000, 0.01, 11, 7},
+          {100_000, 0.1, 539, 3},
+          {1_000_000, 0.5, 1611, 1},
+          {1_000_000, 0.01, 10_905, 7},
+          {1_000_000, 0.001, 16_769, 10},
+          {1_000_000, 0.0001, 23_167, 12},
+          {1_000_000, 0.000001, 38_314, 17}
+        ] do
+      assert %Bloom{blocks: ^blocks, hashes: ^hashes} = Bloom.new(items, rate)
+    end
+  end
+
   # Stored filters depend on these exact values. If this test fails, existing
   # databases can no longer be read: add a new number for the sketch instead.
   test "the binary format never changes" do
@@ -123,11 +141,5 @@ defmodule Probably.BloomTest do
     assert Codec.decode(encoded <> <<0>>) == {:error, :corrupt}
     assert Codec.decode(binary_part(encoded, 0, 12 + 2 * 112)) == {:error, :corrupt}
     assert Codec.decode(binary_part(encoded, 0, 12)) == {:error, :corrupt}
-  end
-
-  test "a HyperLogLog column does not load a Bloom filter" do
-    assert Probably.Ecto.load(Codec.encode(Bloom.sized(1, 5)), nil, nil) == :error
-    hll = HLL.add_all(HLL.new(4), [1, 2, 3])
-    assert Probably.Ecto.load(Codec.encode(hll), nil, nil) == {:ok, hll}
   end
 end

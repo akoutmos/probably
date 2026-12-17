@@ -7,6 +7,7 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
         create table(:daily_stats) do
           add :day, :date, null: false
           add :visitors, :binary
+          add :seen_events, :binary
         end
 
         create unique_index(:daily_stats, [:day])
@@ -15,14 +16,16 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
         schema "daily_stats" do
           field :day, :date
           field :visitors, Probably.Ecto, sketch: Probably.HLL, precision: 14
+          field :seen_events, Probably.Ecto, sketch: Probably.Bloom, items: 100_000
         end
 
     ## Updating a stored sketch
 
     Do not load a sketch, add to it and save it with `Repo.update/2`. Two
     processes doing that at once overwrite each other, and the items one of them
-    added are lost. Collect items in a sketch of your own and hand it to
-    `merge/5`, which locks the row:
+    added are lost. A Bloom filter then denies having seen them, which it promises
+    never to do. Collect items in a sketch of your own and hand it to `merge/5`,
+    which locks the row:
 
         visitors = Probably.HLL.add_all(Probably.HLL.new(), user_ids)
 
@@ -35,40 +38,77 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
 
     ## Options
 
-      * `:sketch` (required) - the sketch module, `Probably.HLL`
+      * `:sketch` (required) - the sketch module, `Probably.HLL` or `Probably.Bloom`
+
+    For `Probably.HLL`:
+
       * `:precision` - the precision new values must have. Defaults to 14
 
-    Changing `:precision` later does not make stored sketches unreadable. They
-    load with the precision they were saved with, but no longer merge with new
-    ones, which `merge/5` reports as `{:error, :incompatible}`.
+    For `Probably.Bloom`, the arguments of `Probably.Bloom.new/2`. New values must
+    have the size it gives for them:
+
+      * `:items` (required) - how many items to expect in one row, in total
+      * `:error_rate` - the error rate to have with that many. Defaults to 0.01
+
+    Changing these later does not make stored sketches unreadable. They load with
+    the size they were saved with, but no longer merge with new ones, which
+    `merge/5` reports as `{:error, :incompatible}`. A sketch cannot be resized, so
+    such a row keeps its size until you set the column to `nil` and fill it again.
+
+    ## Size of Bloom filters
+
+    Unlike a HyperLogLog sketch, a filter grows with the number of items it is
+    for, and has its full size from the start: about 1.2 bytes per expected item
+    at an error rate of 1%. That is 120 KB for 100,000 items and 1.2 MB for a
+    million, all read and written again by every merge that adds something. Prefer
+    a row per day or per customer to one large filter, and select only the columns
+    you need when listing rows.
     """
 
     use Ecto.ParameterizedType
 
     import Ecto.Query, only: [from: 2, where: 3]
 
-    alias Probably.{Codec, HLL}
+    alias Probably.{Bloom, Codec, HLL}
 
     @impl true
     def init(opts) do
       case Keyword.fetch(opts, :sketch) do
         {:ok, HLL} ->
-          :ok
+          init_hll(Keyword.get(opts, :precision, 14))
+
+        {:ok, Bloom} ->
+          init_bloom(Keyword.get(opts, :items), Keyword.get(opts, :error_rate, 0.01))
 
         {:ok, other} ->
-          raise ArgumentError, "expected :sketch to be Probably.HLL, got: #{inspect(other)}"
+          raise ArgumentError,
+                "expected :sketch to be Probably.HLL or Probably.Bloom, got: #{inspect(other)}"
 
         :error ->
           raise ArgumentError, "Probably.Ecto requires the :sketch option"
       end
+    end
 
-      precision = Keyword.get(opts, :precision, 14)
+    defp init_hll(precision) when precision in 4..16, do: %{sketch: HLL, precision: precision}
 
-      if precision not in 4..16 do
-        raise ArgumentError, "expected :precision in 4..16, got: #{inspect(precision)}"
-      end
+    defp init_hll(precision),
+      do: raise(ArgumentError, "expected :precision in 4..16, got: #{inspect(precision)}")
 
-      %{sketch: HLL, precision: precision}
+    defp init_bloom(items, _error_rate) when not is_integer(items) or items < 1 do
+      raise ArgumentError,
+            "expected :items to be the number of items a Bloom filter is for, " <>
+              "got: #{inspect(items)}"
+    end
+
+    defp init_bloom(_items, error_rate)
+         when not is_number(error_rate) or error_rate < 1.0e-6 or error_rate > 0.5 do
+      raise ArgumentError,
+            "expected :error_rate between 0.000001 and 0.5, got: #{inspect(error_rate)}"
+    end
+
+    defp init_bloom(items, error_rate) do
+      %Bloom{blocks: blocks, hashes: hashes} = Bloom.new(items, error_rate)
+      %{sketch: Bloom, items: items, error_rate: error_rate, blocks: blocks, hashes: hashes}
     end
 
     @impl true
@@ -79,29 +119,47 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
     @impl true
     def cast(nil, _params), do: {:ok, nil}
 
-    def cast(%HLL{precision: precision} = hll, %{precision: precision}) do
-      if HLL.valid?(hll), do: {:ok, hll}, else: :error
+    def cast(%kind{} = sketch, %{sketch: kind} = params) do
+      cond do
+        not fits?(sketch, params) -> {:error, misfit(params)}
+        kind.valid?(sketch) -> {:ok, sketch}
+        true -> :error
+      end
     end
 
-    def cast(%HLL{}, %{precision: precision}),
-      do: {:error, message: "must have precision %{precision}", precision: precision}
-
     def cast(_, _params), do: :error
+
+    # Whether a sketch has the size the options of the field ask for.
+    defp fits?(%HLL{precision: precision}, %{precision: precision}), do: true
+    defp fits?(%Bloom{blocks: b, hashes: h}, %{blocks: b, hashes: h}), do: true
+    defp fits?(_sketch, _params), do: false
+
+    defp misfit(%{sketch: HLL, precision: precision}),
+      do: [message: "must have precision %{precision}", precision: precision]
+
+    defp misfit(%{sketch: Bloom, items: items, error_rate: error_rate}) do
+      [
+        message: "must be made for %{items} items at an error rate of %{error_rate}",
+        items: items,
+        error_rate: error_rate
+      ]
+    end
 
     @impl true
     def load(nil, _loader, _params), do: {:ok, nil}
 
-    def load(binary, _loader, _params) do
+    def load(binary, _loader, %{sketch: kind}) do
       case Codec.decode(binary) do
-        {:ok, %HLL{} = hll} -> {:ok, hll}
+        {:ok, %^kind{} = sketch} -> {:ok, sketch}
         # Damaged, or a sketch of another kind.
         _ -> :error
       end
     end
 
+    # Any size, so that sketches from before a change of options can be saved.
     @impl true
     def dump(nil, _dumper, _params), do: {:ok, nil}
-    def dump(%HLL{} = hll, _dumper, _params), do: {:ok, Codec.encode(hll)}
+    def dump(%kind{} = sketch, _dumper, %{sketch: kind}), do: {:ok, Codec.encode(sketch)}
     def dump(_, _dumper, _params), do: :error
 
     @doc """
@@ -122,8 +180,9 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
           conflict_target: :day
         )
 
-    Returns `{:ok, struct}` with the merged sketch, `{:error, :incompatible}`
-    when the stored sketch has another precision, or `{:error, changeset}`.
+    Returns `{:ok, struct}` with the merged sketch, or `{:error, changeset}`.
+    Returns `{:error, :incompatible}` when the stored sketch has another size, or
+    when there is none yet and the given one lacks the size the field asks for.
 
     It joins the surrounding transaction when there is one, and the row then
     stays locked until that ends. If one transaction merges into several rows,
@@ -138,10 +197,12 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
 
     Other options, such as `:prefix` and `:timeout`, are passed to the repo.
     """
-    @spec merge(module(), Ecto.Schema.t(), atom(), HLL.t(), keyword()) ::
+    @spec merge(module(), Ecto.Schema.t(), atom(), Codec.sketch(), keyword()) ::
             {:ok, Ecto.Schema.t()}
             | {:error, :not_found | :incompatible | Ecto.Changeset.t()}
-    def merge(repo, %schema{} = struct, field, %HLL{} = sketch, opts \\ []) when is_atom(field) do
+    def merge(repo, %schema{} = struct, field, %kind{} = sketch, opts \\ [])
+        when is_atom(field) do
+      params = params!(schema, field, kind)
       {target, opts} = Keyword.pop(opts, :conflict_target)
       keys = if target, do: List.wrap(target), else: schema.__schema__(:primary_key)
       query = locked_row(schema, struct, keys)
@@ -159,24 +220,43 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
 
           case repo.one(query, opts) do
             nil -> {:error, :not_found}
-            row -> merge_into(repo, row, field, sketch, opts)
+            row -> merge_into(repo, row, field, sketch, params, opts)
           end
         end,
         opts
       )
     end
 
-    defp merge_into(repo, row, field, sketch, opts) do
-      case Map.fetch!(row, field) do
-        nil -> update(repo, row, field, sketch, opts)
-        %HLL{precision: p} when p != sketch.precision -> {:error, :incompatible}
-        stored -> update(repo, row, field, HLL.merge(stored, sketch), opts)
+    defp params!(schema, field, kind) do
+      case schema.__schema__(:type, field) do
+        {:parameterized, {__MODULE__, %{sketch: ^kind} = params}} ->
+          params
+
+        _ ->
+          raise ArgumentError,
+                "expected #{inspect(field)} in #{inspect(schema)} to be a Probably.Ecto field " <>
+                  "with sketch: #{inspect(kind)}"
       end
     end
 
-    # An unchanged sketch makes an empty changeset, which Ecto does not write.
-    defp update(repo, row, field, sketch, opts),
-      do: row |> Ecto.Changeset.change([{field, sketch}]) |> repo.update(opts)
+    defp merge_into(repo, row, field, sketch, params, opts) do
+      case merged(Map.fetch!(row, field), sketch, params) do
+        # An unchanged sketch makes an empty changeset, which Ecto does not write.
+        {:ok, merged} -> row |> Ecto.Changeset.change([{field, merged}]) |> repo.update(opts)
+        _ -> {:error, :incompatible}
+      end
+    end
+
+    # The first sketch decides which ones can be merged later, so it must fit.
+    defp merged(nil, sketch, params), do: cast(sketch, params)
+
+    defp merged(%HLL{precision: p} = stored, %HLL{precision: p} = sketch, _params),
+      do: {:ok, HLL.merge(stored, sketch)}
+
+    defp merged(%Bloom{blocks: b, hashes: h} = stored, %Bloom{blocks: b, hashes: h} = sketch, _),
+      do: {:ok, Bloom.merge(stored, sketch)}
+
+    defp merged(_stored, _sketch, _params), do: :error
 
     defp locked_row(schema, struct, keys) do
       Enum.reduce(keys, from(row in schema, lock: "FOR UPDATE"), fn key, query ->

@@ -41,7 +41,7 @@ not for a sample.
 | Adding and merging keep a sketch valid | `add_stays_valid`, `merge_stays_valid` |
 | Decoding an encoded sketch returns the same sketch | `hll_round_trips`, `bloom_round_trips` |
 | Decoding any term returns a valid sketch or an error, and never raises | `decoding_never_raises` |
-| The same two properties for the Ecto type | `ecto_column_round_trips`, `ecto_load_never_raises` |
+| The same two properties for Ecto columns, which also never load a sketch of another kind | `ecto_hll_round_trips`, `ecto_bloom_round_trips`, `ecto_load_never_raises` |
 
 | Tested, not proven | Why |
 |---|---|
@@ -65,24 +65,34 @@ binary = Probably.Codec.encode(seen)
 
 ### With Ecto
 
-HyperLogLog sketches can be columns of their own. Bloom filters cannot yet.
+Sketches can be columns of their own:
 
 ```elixir
 schema "daily_stats" do
   field :day, :date
   field :visitors, Probably.Ecto, sketch: Probably.HLL, precision: 14
+  field :seen_events, Probably.Ecto, sketch: Probably.Bloom, items: 100_000, error_rate: 0.01
 end
 ```
 
-The column is a plain `:binary`. To add to a stored sketch, build one of your own and merge it.
-The row is locked while merging, and created first if needed:
+Both columns are a plain `:binary`. To add to a stored sketch, build one of the same size and merge
+it. The row is locked while merging, and created first if needed:
 
 ```elixir
-Probably.Ecto.merge(Repo, %DailyStats{day: today}, :visitors, sketch, conflict_target: :day)
+seen = Bloom.new(100_000, 0.01) |> Bloom.add_all(event_ids)
+
+{:ok, stats} =
+  Probably.Ecto.merge(Repo, %DailyStats{day: today}, :seen_events, seen, conflict_target: :day)
+
+Bloom.member?(stats.seen_events, event_id)
 ```
 
 Loading a sketch, adding to it and saving it with `Repo.update/2` loses items when two processes
-do it at once. `test/probably/ecto_test.exs` shows it happening.
+do it at once. `test/probably/ecto_test.exs` shows it happening. In a Bloom filter that means
+missing items that were added, so always use `merge/5`.
+
+A Bloom filter takes about 1.2 bytes per expected item at 1%, and each merge rewrites all of it.
+Prefer a row per day or per customer to one large filter.
 
 ## Development
 

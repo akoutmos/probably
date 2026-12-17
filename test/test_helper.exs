@@ -8,6 +8,7 @@ case System.fetch_env("DATABASE_URL") do
     _ = Ecto.Adapters.Postgres.storage_up(TestRepo.config())
     {:ok, _} = TestRepo.start_link()
     Ecto.Migrator.up(TestRepo, 1, Probably.CreateDailyStats, log: false)
+    Ecto.Migrator.up(TestRepo, 2, Probably.AddSeenEvents, log: false)
     ExUnit.start()
 
   :error ->
