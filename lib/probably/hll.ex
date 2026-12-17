@@ -3,7 +3,7 @@ defmodule Probably.HLL do
   HyperLogLog: estimates how many distinct items were added.
 
       iex> sketch = Probably.HLL.new() |> Probably.HLL.add_all(["a", "b", "a"])
-      iex> round(Probably.HLL.estimate(sketch))
+      iex> Probably.HLL.estimate(sketch)
       2
 
   Adding an item twice changes nothing, and neither does the order items arrive
@@ -128,27 +128,31 @@ defmodule Probably.HLL do
   defp ranks_within?(<<>>, _highest), do: true
 
   @doc """
-  Estimates the number of distinct items added, as a float.
+  Estimates the number of distinct items added.
 
   Uses Ertl's improved estimator ("New cardinality estimation algorithms for
   HyperLogLog sketches", 2017), which needs no bias tables and no switch between
   small and large counts.
   """
-  @spec estimate(t()) :: float()
+  @spec estimate(t()) :: non_neg_integer()
   def estimate(%HLL{precision: p, registers: registers}) do
     m = bsl(1, p)
     highest = @hash_bits + 1 - p
     counts = count_ranks(registers, :erlang.make_tuple(highest + 1, 0))
 
-    case elem(counts, 0) do
-      ^m ->
-        0.0
+    case {elem(counts, 0), elem(counts, highest)} do
+      {^m, _} ->
+        0
 
-      zeros ->
-        z = m * tau(1 - elem(counts, highest) / m)
+      # It cannot get fuller, as if every possible hash was added.
+      {_, ^m} ->
+        @hash_range
+
+      {zeros, full} ->
+        z = m * tau(1 - full / m)
         z = halve(counts, highest - 1, z) + m * sigma(zeros / m)
         # 1 / (2 * ln 2)
-        0.7213475204444817 * m * m / z
+        round(0.7213475204444817 * m * m / z)
     end
   end
 
@@ -199,7 +203,7 @@ defmodule Probably.HLL do
 
   defimpl Inspect do
     def inspect(hll, _opts) do
-      "#Probably.HLL<precision: #{hll.precision}, estimate: #{round(Probably.HLL.estimate(hll))}>"
+      "#Probably.HLL<precision: #{hll.precision}, estimate: #{Probably.HLL.estimate(hll)}>"
     end
   end
 end

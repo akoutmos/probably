@@ -5,7 +5,7 @@ defmodule Probably.HLLTest do
   alias Probably.{Codec, Hash, HLL}
 
   test "an empty sketch estimates zero" do
-    assert HLL.estimate(HLL.new()) == 0.0
+    assert HLL.estimate(HLL.new()) === 0
   end
 
   test "small counts are close to exact" do
@@ -37,6 +37,19 @@ defmodule Probably.HLLTest do
 
       assert rms < expected * 1.35, "rms #{rms} for p=#{precision} n=#{n}, expected #{expected}"
       assert abs(bias) < expected * 0.5, "bias #{bias} for p=#{precision} n=#{n}"
+    end
+  end
+
+  test "a sketch that cannot get fuller still has an estimate" do
+    for precision <- 4..16 do
+      full = %HLL{
+        precision: precision,
+        registers: :binary.copy(<<59 - precision>>, 2 ** precision)
+      }
+
+      assert HLL.valid?(full)
+      assert HLL.estimate(full) == 2 ** 58
+      assert inspect(full) =~ "estimate: "
     end
   end
 
