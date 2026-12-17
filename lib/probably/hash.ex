@@ -13,6 +13,17 @@ defmodule Probably.Hash do
 
   `phash2` gives the same result on every node, architecture and OTP release,
   which is what makes it safe to store sketches and merge them later.
+
+  ## Atoms
+
+  `phash2` does not mix the hash of an atom, so similar atoms get similar hashes,
+  which sketches cannot cope with. Atoms are therefore hashed by their name, as a
+  string. They still differ from the string itself.
+
+  That does not reach atoms inside other terms, such as `{:event, :login}`. Those
+  are mixed, but two atoms can have the same hash to begin with: it happens to
+  about 1 in 700 of 20,000 short English words. If items differ only in such an
+  atom and there are thousands of them, use strings.
   """
 
   import Bitwise
@@ -21,6 +32,7 @@ defmodule Probably.Hash do
   @range 4_294_967_296
 
   @doc "The number of bits in a hash."
+  @spec bits() :: pos_integer()
   def bits, do: @bits
 
   @doc """
@@ -29,7 +41,10 @@ defmodule Probably.Hash do
   Terms are told apart as `===` does, so `1` and `1.0` are different items.
   """
   @spec hash(term()) :: non_neg_integer()
-  def hash(term) do
+  def hash(atom) when is_atom(atom), do: mix({:probably_atom, Atom.to_string(atom)})
+  def hash(term), do: mix(term)
+
+  defp mix(term) do
     bor(
       bsl(:erlang.phash2(term, @range), 26),
       bsr(:erlang.phash2({:probably, term}, @range), 6)
