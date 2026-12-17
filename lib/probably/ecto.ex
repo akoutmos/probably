@@ -10,6 +10,7 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
           add :seen_events, :binary
           add :page_views, :binary
           add :buyers, :binary
+          add :top_pages, :binary
         end
 
         create unique_index(:daily_stats, [:day])
@@ -21,6 +22,7 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
           field :seen_events, Probably.Ecto, sketch: Probably.Bloom, items: 100_000
           field :page_views, Probably.Ecto, sketch: Probably.CountMin, error: 0.001
           field :buyers, Probably.Ecto, sketch: Probably.MinHash, slots: 1_024
+          field :top_pages, Probably.Ecto, sketch: Probably.MisraGries, size: 100
         end
 
     ## Updating a stored sketch
@@ -40,15 +42,15 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
     Merge in batches rather than once per item, because every change rewrites
     the whole column.
 
-    Merging the same sketch again changes nothing, except for `Probably.CountMin`,
-    which then counts its items twice. Before you retry a merge of those, make
-    sure that it did not go through. One way is to record the batch in the same
-    transaction.
+    Merging the same sketch again changes nothing, except for `Probably.CountMin`
+    and `Probably.MisraGries`, which then count its items twice. Before you retry a
+    merge of those, make sure that it did not go through. One way is to record the
+    batch in the same transaction.
 
     ## Options
 
       * `:sketch` (required) - the sketch module, `Probably.HLL`, `Probably.Bloom`,
-        `Probably.CountMin` or `Probably.MinHash`
+        `Probably.CountMin`, `Probably.MinHash` or `Probably.MisraGries`
 
     For `Probably.HLL`:
 
@@ -71,6 +73,10 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
       * `:slots` - the number of slots of new values, rounded up to a multiple of 16.
         Defaults to 1,024
 
+    For `Probably.MisraGries`:
+
+      * `:size` - the size of new values. Defaults to 100
+
     Changing these later does not make stored sketches unreadable. They load with
     the size they were saved with, but no longer merge with new ones, which
     `merge/5` reports as `{:error, :incompatible}`. A sketch cannot be resized, so
@@ -78,15 +84,17 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
 
     ## Size
 
-    Sketches have their full size from the start, and every merge that adds
-    something reads and writes all of it. Select only the columns you need when
-    listing rows. With the default options, rows take:
+    Every merge that adds something reads and writes the whole sketch, and all but
+    `Probably.MisraGries` have their full size from the start. Select only the columns
+    you need when listing rows. With the default options, rows take:
 
       * `Probably.HLL`: 16 KB
       * `Probably.Bloom`: 1.2 bytes per expected item, so 1.2 MB for a million.
         Prefer a row per day or per customer to one large filter
       * `Probably.CountMin`: 95 KB
       * `Probably.MinHash`: 7 KB
+      * `Probably.MisraGries`: up to 200 items, with 11 bytes more for each string and
+        17 bytes in all for each integer
 
     PostgreSQL compresses sketches that are far from full.
     """
@@ -95,7 +103,7 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
 
     import Ecto.Query, only: [from: 2, where: 3]
 
-    alias Probably.{Bloom, Codec, CountMin, HLL, MinHash}
+    alias Probably.{Bloom, Codec, CountMin, HLL, MinHash, MisraGries}
 
     @impl true
     def init(opts) do
@@ -112,10 +120,13 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
         {:ok, MinHash} ->
           init_min_hash(Keyword.get(opts, :slots, 1_024))
 
+        {:ok, MisraGries} ->
+          init_misra_gries(Keyword.get(opts, :size, 100))
+
         {:ok, other} ->
           raise ArgumentError,
-                "expected :sketch to be Probably.HLL, Probably.Bloom, Probably.CountMin or " <>
-                  "Probably.MinHash, got: #{inspect(other)}"
+                "expected :sketch to be Probably.HLL, Probably.Bloom, Probably.CountMin, " <>
+                  "Probably.MinHash or Probably.MisraGries, got: #{inspect(other)}"
 
         :error ->
           raise ArgumentError, "Probably.Ecto requires the :sketch option"
@@ -166,6 +177,11 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
     defp init_min_hash(slots),
       do: raise(ArgumentError, "expected :slots in 1..65_536, got: #{inspect(slots)}")
 
+    defp init_misra_gries(size) when size in 1..65_535, do: %{sketch: MisraGries, size: size}
+
+    defp init_misra_gries(size),
+      do: raise(ArgumentError, "expected :size in 1..65_535, got: #{inspect(size)}")
+
     @impl true
     def type(_params), do: :binary
 
@@ -189,6 +205,7 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
     defp fits?(%Bloom{blocks: b, hashes: h}, %{blocks: b, hashes: h}), do: true
     defp fits?(%CountMin{width: w, depth: d}, %{width: w, depth: d}), do: true
     defp fits?(%MinHash{slots: slots}, %{slots: slots}), do: true
+    defp fits?(%MisraGries{size: size}, %{size: size}), do: true
     defp fits?(_sketch, _params), do: false
 
     defp misfit(%{sketch: HLL, precision: precision}),
@@ -212,6 +229,9 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
 
     defp misfit(%{sketch: MinHash, slots: slots}),
       do: [message: "must have %{slots} slots", slots: slots]
+
+    defp misfit(%{sketch: MisraGries, size: size}),
+      do: [message: "must have size %{size}", size: size]
 
     @impl true
     def load(nil, _loader, _params), do: {:ok, nil}
@@ -329,6 +349,9 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
 
     defp merged(%MinHash{slots: n} = stored, %MinHash{slots: n} = sketch, _params),
       do: {:ok, MinHash.merge(stored, sketch)}
+
+    defp merged(%MisraGries{size: n} = stored, %MisraGries{size: n} = sketch, _params),
+      do: {:ok, MisraGries.merge(stored, sketch)}
 
     defp merged(_stored, _sketch, _params), do: :error
 

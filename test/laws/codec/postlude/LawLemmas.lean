@@ -24,6 +24,25 @@ theorem min_hash_eq (slots t : Term) : «min_hash/2» slots t =
     .ok (.map [(.atom "__struct__", .atom "Elixir.Probably.MinHash"), (.atom "slots", slots),
       (.atom "tree", t)]) := rfl
 
+theorem misra_gries_eq (size counts total error : Term) :
+    «misra_gries/4» size counts total error =
+      .ok (.map [(.atom "__struct__", .atom "Elixir.Probably.MisraGries"), (.atom "size", size),
+        (.atom "counts", counts), (.atom "total", total), (.atom "error", error)]) := rfl
+
+/-- `===` for what loading returns, when the map of counters is in another order. -/
+theorem found_equal {size total error : Nat} {es fs : EntriesProof.Entries}
+    (distinct : EntriesProof.Distinct es) (perm : fs.Perm es) :
+    Erlang.erlang.«=:=/2»
+        (.tuple #[.atom "ok", MisraGriesProof.sketch size (EntriesProof.enc fs) total error])
+        (.tuple #[.atom "ok", MisraGriesProof.sketch size (EntriesProof.enc es) total error]) =
+      .ok Term.true := by
+  have same := (MisraGriesProof.same_sketch (size := size) (total := total) (error := error)
+    distinct perm).symm
+  refine MisraGriesProof.equal_of_same ?_
+  unfold EntriesProof.Same at same ⊢
+  rw [Term.compareExact_tuple]
+  simp [List.compareLex_cons_cons, List.compareLex_nil_nil, same]
+
 theorem valid_hll {n : Nat} {bytes : List UInt8} (good : HLLProof.Good n bytes) :
     «valid?/1» (sk (.integer n) (bin bytes)) = .ok Term.true := by
   unfold «valid?/1»
@@ -45,17 +64,26 @@ theorem valid_min_hash {a : Nat} {w : BlocksProof.Bits} (size : MinHashProof.Siz
   unfold «valid?/1»
   simp [Term.getMapKeys, MinHashProof.valid_of_good size good]
 
+theorem valid_misra_gries {size total error : Nat} {es : EntriesProof.Entries}
+    (good : MisraGriesProof.Good size es total error) :
+    «valid?/1» (MisraGriesProof.sketch size (EntriesProof.enc es) total error) =
+      .ok Term.true := by
+  unfold «valid?/1»
+  simp [Term.getMapKeys, MisraGriesProof.valid_of_good good]
+
 theorem loads_safely (kind column : Term) :
     «loads_safely?/2» kind column = .ok Term.true := by
   unfold «loads_safely?/2»
   rcases EctoProof.load_safe kind column (loader := .atom "nil") with
     ⟨rfl, loaded⟩ | loaded | ⟨n, bytes, rfl, good, loaded⟩ | ⟨n, k, w, rfl, size, good, loaded⟩ |
-    ⟨a, d, w, rfl, size, good, loaded⟩ | ⟨a, w, rfl, size, good, loaded⟩
+    ⟨a, d, w, rfl, size, good, loaded⟩ | ⟨a, w, rfl, size, good, loaded⟩ |
+    ⟨size, es, total, error, rfl, good, loaded⟩
   · simp [loaded]
   · simp [loaded, Term.true]
   · simp [loaded, Term.getMapKeys, Erlang.erlang.«and/2», Term.true, valid_hll good]
   · simp [loaded, Term.getMapKeys, Erlang.erlang.«and/2», Term.true, valid_bloom size good]
   · simp [loaded, Term.getMapKeys, Erlang.erlang.«and/2», Term.true, valid_count_min size good]
   · simp [loaded, Term.getMapKeys, Erlang.erlang.«and/2», Term.true, valid_min_hash size good]
+  · simp [loaded, Term.getMapKeys, Erlang.erlang.«and/2», Term.true, valid_misra_gries good]
 
 end Elixir.Probably.CodecLawsTest

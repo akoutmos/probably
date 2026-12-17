@@ -6,18 +6,23 @@ defmodule Probably.Codec do
   |---|---|
   | 4 | `"PRBL"` |
   | 1 | format version, currently 1 |
-  | 1 | sketch: 1 is `Probably.HLL`, 2 `Probably.Bloom`, 3 `Probably.CountMin`, 4 `Probably.MinHash` |
-  | 1 | hash: 1 is `Probably.Hash` |
+  | 1 | sketch, as numbered below |
+  | 1 | hash: 1 is `Probably.Hash`, 0 is none |
   | 1 | parameter of the sketch |
   | 4 | checksum, big-endian |
   | rest | content of the sketch |
 
-  | Sketch | Parameter | Content |
-  |---|---|---|
-  | `Probably.HLL` | precision | registers, one byte each |
-  | `Probably.Bloom` | bits per item | blocks of 112 bytes, as 16 big-endian words of 56 bits |
-  | `Probably.CountMin` | depth | counters row by row, as big-endian words of 56 bits |
-  | `Probably.MinHash` | none, so 0 | slots, as big-endian words of 56 bits |
+  | Sketch | Number | Parameter | Content |
+  |---|---|---|---|
+  | `Probably.HLL` | 1 | precision | registers, one byte each |
+  | `Probably.Bloom` | 2 | bits per item | blocks of 112 bytes, as 16 big-endian words of 56 bits |
+  | `Probably.CountMin` | 3 | depth | counters row by row, as big-endian words of 56 bits |
+  | `Probably.MinHash` | 4 | none, so 0 | slots, as big-endian words of 56 bits |
+  | `Probably.MisraGries` | 5 | none, so 0 | size in 2 bytes, total and error in 8 bytes each, and then the items in order |
+
+  All numbers are big-endian. An item of `Probably.MisraGries` is a byte 0 and the
+  integer plus `2 ** 63` in 8 bytes, or a byte 1, the number of bytes of a binary in
+  2 bytes, and the binary. Its count follows in 8 bytes.
 
   The checksum is of the parameter and the content. From `Probably.CountMin` on it
   is of the number of the sketch too, as their contents look alike. Give any
@@ -32,14 +37,16 @@ defmodule Probably.Codec do
   """
 
   import Bitwise
-  alias Probably.{Bloom, CountMin, HLL, MinHash}
+  alias Probably.{Bloom, CountMin, HLL, MinHash, MisraGries}
 
   @version 1
   @hll 1
   @bloom 2
   @count_min 3
   @min_hash 4
+  @misra_gries 5
   @phash2x2 1
+  @no_hash 0
   @range 4_294_967_296
 
   @block_bytes 112
@@ -48,7 +55,7 @@ defmodule Probably.Codec do
   @max_depth 32
   @max_slots 65_536
 
-  @type sketch :: HLL.t() | Bloom.t() | CountMin.t() | MinHash.t()
+  @type sketch :: HLL.t() | Bloom.t() | CountMin.t() | MinHash.t() | MisraGries.t()
   @type reason :: :invalid | :corrupt | :unsupported_version
 
   @doc "Encodes a sketch."
@@ -73,6 +80,12 @@ defmodule Probably.Codec do
     words = MinHash.to_bytes(sketch)
     sum = checksum({@min_hash, 0}, words)
     <<"PRBL", @version, @min_hash, @phash2x2, 0, sum::32, words::binary>>
+  end
+
+  def encode(%MisraGries{} = sketch) do
+    content = MisraGries.to_bytes(sketch)
+    sum = checksum({@misra_gries, 0}, content)
+    <<"PRBL", @version, @misra_gries, @no_hash, 0, sum::32, content::binary>>
   end
 
   @doc """
@@ -119,11 +132,20 @@ defmodule Probably.Codec do
       else: {:error, :corrupt}
   end
 
+  def decode(<<"PRBL", @version, @misra_gries, @no_hash, 0, sum::32, content::binary>>) do
+    if checksum({@misra_gries, 0}, content) == sum,
+      do: sketch_or_corrupt(MisraGries.from_bytes(content)),
+      else: {:error, :corrupt}
+  end
+
   def decode(<<"PRBL", version, _::binary>>) when version != @version,
     do: {:error, :unsupported_version}
 
   def decode(<<"PRBL", _::binary>>), do: {:error, :corrupt}
   def decode(_), do: {:error, :invalid}
+
+  defp sketch_or_corrupt({:ok, sketch}), do: {:ok, sketch}
+  defp sketch_or_corrupt(:error), do: {:error, :corrupt}
 
   defp checksum(parameter, content), do: :erlang.phash2({parameter, content}, @range)
 end

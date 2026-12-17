@@ -2,7 +2,7 @@ defmodule Probably.CodecLawsTest do
   use ExUnit.Case, async: true
   use Lynx.Case
 
-  alias Probably.{Blocks, Bloom, Codec, CountMin, HLL, MinHash}
+  alias Probably.{Blocks, Bloom, Codec, CountMin, HLL, MinHash, MisraGries}
 
   defp hll(p, registers), do: %HLL{precision: p, registers: registers}
   defp bloom(blocks, hashes, tree), do: %Bloom{blocks: blocks, hashes: hashes, tree: tree}
@@ -11,10 +11,14 @@ defmodule Probably.CodecLawsTest do
 
   defp min_hash(slots, tree), do: %MinHash{slots: slots, tree: tree}
 
+  defp misra_gries(size, counts, total, error),
+    do: %MisraGries{size: size, counts: counts, total: total, error: error}
+
   defp valid?(%HLL{} = hll), do: HLL.valid?(hll)
   defp valid?(%Bloom{} = bloom), do: Bloom.valid?(bloom)
   defp valid?(%CountMin{} = sketch), do: CountMin.valid?(sketch)
   defp valid?(%MinHash{} = sketch), do: MinHash.valid?(sketch)
+  defp valid?(%MisraGries{} = sketch), do: MisraGries.valid?(sketch)
   defp valid?(_), do: false
 
   defp decodes_safely?(term) do
@@ -46,6 +50,7 @@ defmodule Probably.CodecLawsTest do
       "bloom/lemmas",
       "count_min/lemmas",
       "min_hash/lemmas",
+      "misra_gries/lemmas",
       "codec/postlude"
     ]
 
@@ -115,12 +120,29 @@ defmodule Probably.CodecLawsTest do
         MinHashProof.decode_fields size good bound summed]
       """
 
+    law misra_gries_round_trips(size, counts, total, error),
+      requires: MisraGries.valid?(misra_gries(size, counts, total, error)),
+      ensures:
+        Codec.decode(Codec.encode(misra_gries(size, counts, total, error))) ===
+          {:ok, misra_gries(size, counts, total, error)},
+      proof: ~LEAN"""
+      unfold «misra_gries_round_trips:requires/4» at requires
+      simp only [misra_gries_eq, BlocksProof.ok_bind] at requires
+      obtain ⟨n, es, t, e, rfl, rfl, rfl, rfl, good⟩ :=
+        MisraGriesProof.good_of_valid canonical_counts requires
+      obtain ⟨encoded, fs, perm, encodes, decodes, _⟩ := MisraGriesProof.round_trip good
+      unfold «misra_gries_round_trips:ensures/4»
+      simp only [misra_gries_eq, BlocksProof.ok_bind, encodes, decodes]
+      exact found_equal good.distinct perm
+      """
+
     law decoding_never_raises(term),
       ensures: decodes_safely?(term),
       proof: ~LEAN"""
       rcases CodecProof.decode_safe term with
         ⟨reason, failed⟩ | ⟨n, bytes, good, decoded⟩ | ⟨n, k, w, size, good, decoded⟩ |
-          ⟨a, d, w, size, good, decoded⟩ | ⟨a, w, size, good, decoded⟩
+          ⟨a, d, w, size, good, decoded⟩ | ⟨a, w, size, good, decoded⟩ |
+          ⟨size, es, total, error, good, decoded⟩
       · simp [«decoding_never_raises:ensures/1», «decodes_safely?/1», failed]
       · simp [«decoding_never_raises:ensures/1», «decodes_safely?/1», decoded, valid_hll good]
       · simp [«decoding_never_raises:ensures/1», «decodes_safely?/1», decoded,
@@ -129,6 +151,8 @@ defmodule Probably.CodecLawsTest do
           valid_count_min size good]
       · simp [«decoding_never_raises:ensures/1», «decodes_safely?/1», decoded,
           valid_min_hash size good]
+      · simp [«decoding_never_raises:ensures/1», «decodes_safely?/1», decoded,
+          valid_misra_gries good]
       """
 
     law ecto_hll_round_trips(p, registers),
@@ -185,6 +209,21 @@ defmodule Probably.CodecLawsTest do
         min_hash_eq,
         EctoProof.dump_min_hash (MinHashProof.encode_returns size summed),
         EctoProof.load_min_hash size good bound summed]
+      """
+
+    law ecto_misra_gries_round_trips(size, counts, total, error),
+      requires: MisraGries.valid?(misra_gries(size, counts, total, error)),
+      ensures: loads_what_it_dumped?(MisraGries, misra_gries(size, counts, total, error)),
+      proof: ~LEAN"""
+      unfold «ecto_misra_gries_round_trips:requires/4» at requires
+      simp only [misra_gries_eq, BlocksProof.ok_bind] at requires
+      obtain ⟨n, es, t, e, rfl, rfl, rfl, rfl, good⟩ :=
+        MisraGriesProof.good_of_valid canonical_counts requires
+      obtain ⟨encoded, fs, perm, encodes, decodes, some⟩ := MisraGriesProof.round_trip good
+      unfold «ecto_misra_gries_round_trips:ensures/4» «loads_what_it_dumped?/2»
+      simp only [misra_gries_eq, BlocksProof.ok_bind, pure, Except.pure,
+        EctoProof.dump_misra_gries encodes, EctoProof.load_misra_gries some decodes]
+      exact found_equal good.distinct perm
       """
 
     # Whatever the column holds, and whichever sketch it is meant for.

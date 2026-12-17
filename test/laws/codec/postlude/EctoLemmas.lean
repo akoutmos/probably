@@ -19,6 +19,7 @@ abbrev hll : Term := .atom "Elixir.Probably.HLL"
 abbrev bloom : Term := .atom "Elixir.Probably.Bloom"
 abbrev countMin : Term := .atom "Elixir.Probably.CountMin"
 abbrev minHash : Term := .atom "Elixir.Probably.MinHash"
+abbrev misraGries : Term := .atom "Elixir.Probably.MisraGries"
 
 theorem dump_hll {p registers dumper encoded : Term}
     (encodes : «encode/1» (sk p registers) = .ok encoded) :
@@ -46,6 +47,14 @@ theorem dump_min_hash {a : Nat} {w : Bits} {dumper encoded : Term}
   unfold «dump/3»
   simp [Term.getMapKeys, encodes, Erlang.erlang.«and/2», Term.true]
 
+theorem dump_misra_gries {size total error : Nat} {counts : List (Term × Term)}
+    {dumper encoded : Term}
+    (encodes : «encode/1» (MisraGriesProof.sketch size counts total error) = .ok encoded) :
+    «dump/3» (MisraGriesProof.sketch size counts total error) dumper (options misraGries) =
+      .ok (.tuple #[.atom "ok", encoded]) := by
+  unfold «dump/3»
+  simp [Term.getMapKeys, encodes, Erlang.erlang.«and/2», Term.true]
+
 /-- What loading a column of a given kind may return. -/
 def Loads (kind column : Term) (result : Except Exception Term) : Prop :=
   (column = .atom "nil" ∧ result = .ok (.tuple #[.atom "ok", .atom "nil"])) ∨
@@ -56,8 +65,11 @@ def Loads (kind column : Term) (result : Except Exception Term) : Prop :=
       result = .ok (.tuple #[.atom "ok", filter n k w])) ∨
     (∃ (a d : Nat) (w : Bits), kind = countMin ∧ CountMinProof.Size a d ∧ BlocksProof.Good w ∧
       result = .ok (.tuple #[.atom "ok", CountMinProof.sketch a d w])) ∨
-    ∃ (a : Nat) (w : Bits), kind = minHash ∧ MinHashProof.Size a ∧ BlocksProof.Good w ∧
-      result = .ok (.tuple #[.atom "ok", MinHashProof.sketch a w])
+    (∃ (a : Nat) (w : Bits), kind = minHash ∧ MinHashProof.Size a ∧ BlocksProof.Good w ∧
+      result = .ok (.tuple #[.atom "ok", MinHashProof.sketch a w])) ∨
+    ∃ (size : Nat) (es : EntriesProof.Entries) (total error : Nat), kind = misraGries ∧
+      MisraGriesProof.Good size es total error ∧ result =
+        .ok (.tuple #[.atom "ok", MisraGriesProof.sketch size (EntriesProof.enc es) total error])
 
 theorem other_kind {name : String} {kind : Term} (other : ¬kind = .atom name) :
     Erlang.erlang.«=:=/2» (.atom name) kind = .ok Term.false := by
@@ -69,7 +81,8 @@ theorem load_safe (kind column : Term) {loader : Term} :
   · subst none; exact .inl ⟨rfl, by simp [«load/3»]⟩
   · rcases decode_safe column with
       ⟨reason, failed⟩ | ⟨n, bytes, good, decoded⟩ | ⟨n, k, w, size, good, decoded⟩ |
-      ⟨a, d, w, size, good, decoded⟩ | ⟨a, w, size, good, decoded⟩
+      ⟨a, d, w, size, good, decoded⟩ | ⟨a, w, size, good, decoded⟩ |
+      ⟨size, es, total, error, good, decoded⟩
     · refine .inr (.inl ?_)
       unfold «load/3»
       split
@@ -117,7 +130,21 @@ theorem load_safe (kind column : Term) {loader : Term} :
             Term.false]
 
     · by_cases same : kind = minHash
-      · refine .inr (.inr (.inr (.inr (.inr ⟨a, w, same, size, good, ?_⟩))))
+      · refine .inr (.inr (.inr (.inr (.inr (.inl ⟨a, w, same, size, good, ?_⟩)))))
+        subst same
+        unfold «load/3»
+        split
+        · rename_i eq; simp_all
+        · simp [decoded, Term.getMapKeys, Erlang.erlang.«and/2», Term.true]
+      · refine .inr (.inl ?_)
+        unfold «load/3»
+        split
+        · rename_i eq; simp_all
+        · simp [decoded, Term.getMapKeys, other_kind same, Erlang.erlang.«and/2», Term.true,
+            Term.false]
+
+    · by_cases same : kind = misraGries
+      · refine .inr (.inr (.inr (.inr (.inr (.inr ⟨size, es, total, error, same, good, ?_⟩)))))
         subst same
         unfold «load/3»
         split
@@ -169,5 +196,16 @@ theorem load_min_hash {a sum : Nat} {w : Bits} {loader : Term} (size : MinHashPr
   unfold «load/3»
   unfold ofBits at decoded ⊢
   simp [decoded, Term.getMapKeys, Erlang.erlang.«and/2», Term.true]
+
+theorem load_misra_gries {size total error : Nat} {counts : List (Term × Term)}
+    {loader encoded : Term} (some : encoded ≠ .atom "nil")
+    (decoded : «decode/1» encoded =
+      .ok (.tuple #[.atom "ok", MisraGriesProof.sketch size counts total error])) :
+    «load/3» encoded loader (options misraGries) =
+      .ok (.tuple #[.atom "ok", MisraGriesProof.sketch size counts total error]) := by
+  unfold «load/3»
+  split
+  · rename_i eq; exact absurd rfl some
+  · simp [decoded, Term.getMapKeys, Erlang.erlang.«and/2», Term.true]
 
 end EctoProof

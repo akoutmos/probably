@@ -2,7 +2,7 @@ defmodule Probably.EctoTest do
   use ExUnit.Case, async: true
 
   alias Ecto.Changeset
-  alias Probably.{Bloom, Codec, CountMin, DailyStats, HLL, MinHash}
+  alias Probably.{Bloom, Codec, CountMin, DailyStats, HLL, MinHash, MisraGries}
 
   defp init(opts), do: Probably.Ecto.init(opts)
 
@@ -21,7 +21,7 @@ defmodule Probably.EctoTest do
     test "are checked when the schema compiles" do
       for {message, opts} <- [
             {~r/requires the :sketch option/, []},
-            {~r/to be Probably.HLL, .* or Probably.MinHash, got: Map/, [sketch: Map]},
+            {~r/to be Probably.HLL, .* or Probably.MisraGries, got: Map/, [sketch: Map]},
             {~r/:precision in 4..16/, [sketch: HLL, precision: 30]},
             {~r/:items to be the number of items/, [sketch: Bloom]},
             {~r/:items to be the number of items/, [sketch: Bloom, items: 0]},
@@ -33,6 +33,8 @@ defmodule Probably.EctoTest do
             {~r/:slots in 1..65_536/, [sketch: MinHash, slots: 0]},
             {~r/:slots in 1..65_536/, [sketch: MinHash, slots: 65_537]},
             {~r/:slots in 1..65_536/, [sketch: MinHash, slots: nil]},
+            {~r/:size in 1..65_535/, [sketch: MisraGries, size: 0]},
+            {~r/:size in 1..65_535/, [sketch: MisraGries, size: "100"]},
             {~r/is too large/, [sketch: Bloom, items: 10 ** 12]}
           ] do
         assert_raise ArgumentError, message, fn -> init(opts) end
@@ -49,6 +51,7 @@ defmodule Probably.EctoTest do
       assert %{width: ^width, depth: ^depth} = init(sketch: CountMin)
 
       assert init(sketch: MinHash).slots == MinHash.new().slots
+      assert init(sketch: MisraGries).size == MisraGries.new().size
     end
 
     test "give the sizes that new/2 does" do
@@ -72,7 +75,8 @@ defmodule Probably.EctoTest do
             visitors: HLL.add(HLL.new(12), 1),
             seen_events: Bloom.add(Bloom.new(10_000), 1),
             page_views: CountMin.add(CountMin.new(0.005), 1),
-            buyers: MinHash.add(MinHash.new(256), 1)
+            buyers: MinHash.add(MinHash.new(256), 1),
+            top_pages: MisraGries.add(MisraGries.new(10_000), 1)
           ] do
         assert %{valid?: true, changes: changes} = cast(field, sketch)
         assert changes == %{field => sketch}
@@ -97,6 +101,9 @@ defmodule Probably.EctoTest do
       end
 
       assert errors(cast(:buyers, MinHash.new(512))) == %{buyers: ["must have 256 slots"]}
+
+      assert errors(cast(:top_pages, MisraGries.new(100))) ==
+               %{top_pages: ["must have size 10000"]}
     end
 
     test "rejects bytes, malformed sketches, other sketches and other terms" do
@@ -104,12 +111,14 @@ defmodule Probably.EctoTest do
       bloom = Bloom.new(10_000)
       count_min = CountMin.new(0.005)
       min_hash = MinHash.new(256)
+      misra_gries = MisraGries.new(10_000)
 
       for {field, values} <- [
             visitors: [Codec.encode(hll), %{hll | registers: "short"}, bloom, count_min, min_hash],
             seen_events: [Codec.encode(bloom), %{bloom | tree: {}}, hll, count_min, min_hash],
             page_views: [Codec.encode(count_min), %{count_min | tree: {}}, hll, bloom, min_hash],
-            buyers: [Codec.encode(min_hash), %{min_hash | tree: {}}, hll, bloom, count_min]
+            buyers: [Codec.encode(min_hash), %{min_hash | tree: {}}, hll, misra_gries],
+            top_pages: [Codec.encode(misra_gries), %{misra_gries | counts: %{a: 1}}, hll, bloom]
           ],
           value <- values ++ ["text", 1, %{}, ~D[2026-12-16]] do
         refute cast(field, value).valid?
@@ -122,7 +131,8 @@ defmodule Probably.EctoTest do
       {HLL.new(), init(sketch: HLL)},
       {Bloom.new(10), init(sketch: Bloom, items: 10)},
       {CountMin.new(), init(sketch: CountMin)},
-      {MinHash.new(), init(sketch: MinHash)}
+      {MinHash.new(), init(sketch: MinHash)},
+      {MisraGries.new(), init(sketch: MisraGries)}
     ]
 
     for {sketch, params} <- columns, {other, _} <- columns, sketch != other do
@@ -139,7 +149,8 @@ defmodule Probably.EctoTest do
           {HLL.new(10), init(sketch: HLL)},
           {Bloom.new(10_000), init(sketch: Bloom, items: 10)},
           {CountMin.new(0.1), init(sketch: CountMin)},
-          {MinHash.new(64), init(sketch: MinHash)}
+          {MinHash.new(64), init(sketch: MinHash)},
+          {MisraGries.new(5), init(sketch: MisraGries)}
         ] do
       assert {:ok, column} = Probably.Ecto.dump(sketch, nil, params)
       assert Probably.Ecto.load(column, nil, params) == {:ok, sketch}
@@ -158,7 +169,13 @@ defmodule Probably.EctoStorageTest do
         empty: Probably.CountMin.new(0.005),
         other: Probably.CountMin.new(0.1)
       },
-      %{field: :buyers, empty: Probably.MinHash.new(256), other: Probably.MinHash.new(64)}
+      %{field: :buyers, empty: Probably.MinHash.new(256), other: Probably.MinHash.new(64)},
+      # With room for all items of these tests, its counts are exact.
+      %{
+        field: :top_pages,
+        empty: Probably.MisraGries.new(10_000),
+        other: Probably.MisraGries.new(9)
+      }
     ]
 
   alias Ecto.Changeset
@@ -203,7 +220,7 @@ defmodule Probably.EctoStorageTest do
     %{field: field, sketch: sketch, insert: insert, stored: stored, merge: merge} = context
     row = insert.(sketch.(1..1000))
     assert {:ok, %{^field => merged}} = merge.(row, sketch.(500..2000))
-    # Both lots, since a Count-Min sketch counts those in both twice.
+    # Both lots, as some sketches count those in both twice.
     assert merged === sketch.(Enum.concat(1..1000, 500..2000))
     assert stored.(row) === merged
   end
@@ -219,7 +236,7 @@ defmodule Probably.EctoStorageTest do
     %{field: field, sketch: sketch, insert: insert, merge: merge} = context
     row = insert.(sketch.(1..1000))
     # Counting items again is something new.
-    nothing_new = if field == :page_views, do: [], else: 1..500
+    nothing_new = if field in [:page_views, :top_pages], do: [], else: 1..500
     version = fn -> TestRepo.query!("SELECT xmin, ctid FROM daily_stats").rows end
     before = version.()
     assert {:ok, same} = merge.(row, sketch.(nothing_new))
@@ -293,13 +310,13 @@ defmodule Probably.EctoStorageTest do
       TestRepo.delete_all(DailyStats)
 
       1..20
-      |> Task.async_stream(fn n -> {:ok, _} = upsert.(sketch.([{round, n}])) end,
+      |> Task.async_stream(fn n -> {:ok, _} = upsert.(sketch.(["#{round}-#{n}"])) end,
         max_concurrency: 20
       )
       |> Stream.run()
 
       assert [%{^field => merged}] = TestRepo.all(DailyStats)
-      assert merged === sketch.(for n <- 1..20, do: {round, n})
+      assert merged === sketch.(for n <- 1..20, do: "#{round}-#{n}")
     end
   end
 

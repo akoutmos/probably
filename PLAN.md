@@ -49,7 +49,10 @@ Made while building, and open to change:
 | Its checksum covers the number of the sketch too | Its content looks like that of a Bloom filter, so one flipped bit turned one into the other. Do the same for any further sketch |
 | MinHash gives every item to one slot, not to all of them | "One permutation hashing". Just as accurate, better for small sets, and adding does not slow down with the number of slots. Slots that are empty in both sketches do not count, which keeps it free of bias |
 | MinHash keeps the highest hash of a slot, not the lowest | It works the same mirrored, and leaves zero for an empty slot, as everywhere else in `Probably.Blocks` |
-| Contents are tuples of 56-bit integers, in a tree of tuples | Measured in `bench/bloom_representations.exs`. OTP's `:array` was slower, cannot be compared for equality, and changes inside between releases |
+| Misra-Gries items are strings and 64-bit integers only | It stores the items themselves. Reading back arbitrary terms would let a stored value create atoms, and could not be proven safe. It can be relaxed later |
+| Misra-Gries fills to twice its size before it cuts back | The textbook cuts at every new item once full. With amounts other than 1 that took up to 30 µs per item, against 0.2 µs. The guarantee is the same, and the error lower |
+| Misra-Gries raises when the total passes 2^56 - 1 | Stopping there, as Count-Min does, would break the promise on its error |
+| Other contents are tuples of 56-bit integers, in a tree of tuples | Measured in `bench/bloom_representations.exs`. OTP's `:array` was slower, cannot be compared for equality, and changes inside between releases |
 | Bits within a block come from a small generator, not double hashing | Double hashing repeats itself within 896 bits: at a target of 0.0001% it was wrong 33 times too often |
 
 ## What exists
@@ -61,11 +64,12 @@ Made while building, and open to change:
 | `lib/probably/bloom.ex` | Bloom filter: `new`, `sized`, `add`, `add_all`, `add_hash`, `member?`, `member_hash?`, `merge`, `valid?`, plus `Collectable` and `Inspect` |
 | `lib/probably/count_min.ex` | Count-Min: `new`, `sized`, `add` with an amount, `add_all`, `add_hash`, `estimate`, `estimate_hash`, `merge`, `valid?`, plus `Collectable` and `Inspect` |
 | `lib/probably/min_hash.ex` | MinHash: `new`, `add`, `add_all`, `add_hash`, `similarity`, `merge`, `valid?`, plus `Collectable` and `Inspect` |
-| `lib/probably/blocks.ex` | Internal: the tree that all sketches but HLL keep their contents in |
+| `lib/probably/misra_gries.ex` | Misra-Gries: `new`, `add` with an amount, `add_all`, `top`, `estimate`, `error`, `total`, `merge`, `valid?`, plus `Collectable` and `Inspect` |
+| `lib/probably/blocks.ex` | Internal: the tree that Bloom filters, Count-Min and MinHash keep their contents in |
 | `lib/probably/codec.ex` | Versioned binary format with a checksum, for all sketches |
 | `lib/probably/ecto.ex` | Ecto type for all sketches, and `merge/5` with a row lock and optional create-if-missing |
-| `test/laws/{hll,bloom,count_min,min_hash,codec}_test.exs` | The 10, 13, 15, 15 and 10 laws and their proofs |
-| `test/laws/{hll,bloom,count_min,min_hash}/lemmas/*.lean` | What sketches look like and when they are valid. Shared with the codec laws |
+| `test/laws/{hll,bloom,count_min,min_hash,misra_gries,codec}_test.exs` | The 10, 13, 15, 15, 16 and 12 laws and their proofs |
+| `test/laws/{hll,bloom,count_min,min_hash,misra_gries}/lemmas/*.lean` | What sketches look like and when they are valid. Shared with the codec laws |
 | `test/laws/{blocks,items,pairs}/*/*.lean` | Lemmas that several groups use: about the tree, hashing and lists, and pairs of numbers |
 | `test/laws/*/postlude/*.lean` | The other lemmas of each group |
 | `test/support/law_helpers.ex` | Elixir functions that the laws of several sketches use |
@@ -74,13 +78,14 @@ Made while building, and open to change:
 
 ### Evidence so far
 
-- All 63 laws verify in under 25 seconds. Lean's own kernel and the five checkers bundled
+- All 81 laws verify in under 30 seconds. Lean's own kernel and the five checkers bundled
   with it accept them.
 - Eight deliberate bugs in HLL's merge, register update, rank, checksum and decoder were each
   rejected, and so were 14 in the Bloom filter, the decoder and the Ecto type. Of 13 more in the
   Ecto type, the laws rejected 3 and the tests the others, one of them after adding a test.
   Of 23 planted for Count-Min and the newest HLL law, the laws rejected 20 and the tests the
   other 3. Of 20 planted for MinHash, the laws rejected 17 and the tests the other 3.
+  Of 23 planted for Misra-Gries, the laws rejected 20 and the tests the other 3.
 - The fast tests and the database tests pass on Elixir 1.18.4, 1.19.4 and 1.20.5.
 - Bloom filters have the error rate they were made for, from 10% down to 0.0001%.
 - Timings of a Bloom filter for a million items at 1%, on an Apple M5 Pro, hashing included: 240 ns
@@ -99,7 +104,12 @@ Made while building, and open to change:
 - The typical error of MinHash follows `sqrt(j * (1 - j) / slots)` for a similarity of `j`, at most 6%
   above it, and without bias. Measured with 3,000 pairs of sets each, for 256 to 4,096 slots and for
   sets that are 1%, 33% and 82% similar.
-- No flipped bit in an encoded sketch goes unnoticed, for any of the four.
+- Timings of Misra-Gries with the default size of 100, on the same machine: 150 to 230 ns to add,
+  8 µs for the top 10, 9 µs to merge, 10 µs to encode, 7 µs to decode. A sketch of 94 page names is
+  1.9 KB encoded, and a merge into a column takes 0.6 ms.
+- The error of Misra-Gries was about half of what is allowed on skewed items and on items that are all
+  different, and two thirds with random amounts.
+- No flipped bit in an encoded sketch goes unnoticed, for any of the five.
 - 200 merges into one PostgreSQL row, 20 at a time, lose nothing, for any sketch. Without the
   lock, the concurrency tests fail.
 - Merging 100 new items into a Bloom column takes 0.8 ms for a filter of 10,000 items, 2.8 ms for
@@ -115,7 +125,7 @@ Made while building, and open to change:
 - [ ] The laws have only run on Elixir 1.20.5 with OTP 29.1.2. The database tests have run on
       PostgreSQL 18, and on 16 before Bloom filters were added.
 - [ ] No CI, no benchmarks of HLL, no published docs.
-- [ ] Merging a Count-Min sketch into a column twice counts it twice. `merge/5` cannot tell, so the
+- [ ] Merging a Count-Min or Misra-Gries sketch into a column twice counts it twice. `merge/5` cannot tell, so the
       docs say to record which batches went in. A helper for that could be worth having.
 - [ ] Counters take 7 bytes however low they are, so sketches with few items are mostly zeros.
       PostgreSQL compresses those, `Probably.Codec` does not.
@@ -139,19 +149,19 @@ Made while building, and open to change:
 3. **Never load, change and save a stored sketch.** Two processes doing it lose items. In a Bloom
    filter that means false negatives, the one thing it promises not to have.
 4. **Check that proofs can fail.** Break the code on purpose for each new structure.
-5. **Know which merges can be retried.** HLL, Bloom and MinHash merges are idempotent. Count-Min
-   merges are not, so a retried job counts twice. Document it on each structure.
+5. **Know which merges can be retried.** HLL, Bloom and MinHash merges are idempotent. Those of
+   Count-Min and Misra-Gries are not, so a retried job counts twice. Document it on each structure.
 
 ## The families
 
 Categories are defined by the question they answer. The fit column estimates how well Lynx suits
-each one. Only HLL, Bloom, Count-Min and MinHash have been tried.
+each one. HLL, Bloom, Count-Min, MinHash and Misra-Gries have been tried.
 
 | Family | Question | Algorithms | Fit for proofs |
 |---|---|---|---|
 | Membership | Have I seen X? | Bloom (done), counting Bloom, cuckoo, quotient, xor, binary fuse, ribbon | Good for Bloom, hard for cuckoo |
 | Cardinality | How many distinct items? | HLL (done), UltraLogLog, CPC, KMV, Theta | Strong |
-| Frequency and heavy hitters | How often, and what is in the top K? | Count-Min (done), Count Sketch, SpaceSaving, Misra-Gries, HeavyKeeper, Morris | Strong to best |
+| Frequency and heavy hitters | How often, and what is in the top K? | Count-Min (done), Misra-Gries (done), Count Sketch, SpaceSaving, HeavyKeeper, Morris | Strong to best |
 | Quantiles | What is the p99? | KLL, REQ, t-digest, DDSketch, GK | Poor for t-digest and DDSketch, which rely on floats |
 | Similarity | How alike are two things? | MinHash (done), SimHash, LSH | Strong |
 | Sampling | What is a fair subset? | Reservoir, weighted reservoir, VarOpt | Partial: size and membership, not uniformity |
@@ -197,8 +207,8 @@ The second sketch is the time to do this, not before.
 - [x] **MinHash**, built on 2026-12-17. Its laws go further than those of HLL: the similarity itself is
       proven to be the share of equal slots, rounded to a float, and between 0 and 1. Finding
       similar sets among many (LSH) would be a structure of its own on top.
-- [ ] **SpaceSaving or Misra-Gries.** Deterministic, so the *entire* error bound could be proven.
-      Probably the most impressive claim available.
+- [x] **Misra-Gries**, built on 2026-12-17 rather than SpaceSaving, as it merges more simply. The
+      *entire* guarantee is proven: no part of it relies on chance.
 
 ### Later
 
@@ -283,6 +293,11 @@ The sandbox it would use otherwise needs Linux.
 - **Float division can be proven**, unlike `log`. Lynx has exact lemmas about rounding, such as
   `div_nearest`. State steps that contain a division for any operation, as `both_some` in
   `FractionLemmas.lean` does, or some checkers try to compute it.
+- **State what survives every step**, when a structure is not exact. The laws of Misra-Gries say that
+  adding and merging keep counts right for *any* valid sketch and any true count. By induction that
+  covers every way to combine shards, which no law about two lists would.
+- **Maps enumerate in an unknown order** in Lynx, as they should. `EntryLemmas.lean` treats a map as a
+  list of entries up to their order, and `MapLemmas.lean` shows that order does not matter to `===`.
 - **The laws do not cover damage.** They say that decoding is safe, not that it notices a change.
   The test that damages every byte found that a Count-Min sketch could turn into a Bloom filter.
 - **Lynx translates only what a group's laws reach**, so a lemma can be shared between groups only

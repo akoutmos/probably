@@ -4,6 +4,7 @@ public import HLLCodecLemmas
 public import BloomCodecLemmas
 public import CountMinCodecLemmas
 public import MinHashCodecLemmas
+public import MisraGriesCodecLemmas
 public meta import Lean.Elab.Tactic
 
 @[expose] public section
@@ -23,8 +24,11 @@ def Safe (result : Except Exception Term) : Prop :=
       result = .ok (.tuple #[.atom "ok", filter n k w])) ∨
     (∃ (a d : Nat) (w : Bits), CountMinProof.Size a d ∧ BlocksProof.Good w ∧
       result = .ok (.tuple #[.atom "ok", CountMinProof.sketch a d w])) ∨
-    ∃ (a : Nat) (w : Bits), MinHashProof.Size a ∧ BlocksProof.Good w ∧
-      result = .ok (.tuple #[.atom "ok", MinHashProof.sketch a w])
+    (∃ (a : Nat) (w : Bits), MinHashProof.Size a ∧ BlocksProof.Good w ∧
+      result = .ok (.tuple #[.atom "ok", MinHashProof.sketch a w])) ∨
+    ∃ (size : Nat) (es : EntriesProof.Entries) (total error : Nat),
+      MisraGriesProof.Good size es total error ∧ result =
+        .ok (.tuple #[.atom "ok", MisraGriesProof.sketch size (EntriesProof.enc es) total error])
 
 theorem safe_error (reason : String) :
     Safe (.ok (.tuple #[.atom "error", .atom reason])) := .inl ⟨reason, rfl⟩
@@ -65,27 +69,63 @@ theorem decode_safe (input : Term) : Safe («decode/1» input) := by
       · clauses
         · clauses
           · clauses
-            · exact safe_error _
+            · clauses
+              · exact safe_error _
+              · intro next rest
+                apply safe_extract rest
+                intro magic bits
+                split
+                · split
+                  · exact safe_error _
+                  · exact rest
+                · exact rest
             · intro next rest
               apply safe_extract rest
               intro magic bits
               split
-              · split
-                · exact safe_error _
+              · apply safe_extract rest
+                intro version bits
+                split
+                · by_cases one : (version : Int) = 1
+                  · simpa [one] using rest
+                  · simpa [one] using safe_error _
                 · exact rest
               · exact rest
-          · intro next rest
+          · -- A Misra-Gries sketch.
+            intro next rest
             apply safe_extract rest
-            intro magic bits
+            intro magic b0
             split
-            · apply safe_extract rest
-              intro version bits
-              split
-              · by_cases one : (version : Int) = 1
-                · simpa [one] using rest
-                · simpa [one] using safe_error _
-              · exact rest
-            · exact rest
+            case h_2 => exact rest
+            apply safe_extract rest
+            intro version b1
+            split
+            case h_2 => exact rest
+            apply safe_extract rest
+            intro kind b2
+            split
+            case h_2 => exact rest
+            apply safe_extract rest
+            intro hash b3
+            split
+            case h_2 => exact rest
+            apply safe_extract rest
+            intro none b4
+            split
+            case h_2 => exact rest
+            apply safe_extract rest
+            intro sum b5
+            split
+            case h_2 => exact rest
+            obtain ⟨found, summed, _⟩ := checksum_returns MisraGriesProof.tag (ofBits b5)
+            have compare : ((found : Int) = sum) = (found = sum) := by apply propext; omega
+            by_cases equal : found = sum
+            case neg => simpa [summed, compare, equal] using safe_error _
+            rcases MisraGriesProof.from_bytes_safe b5 with
+              failed | ⟨size, es, total, error, good, read⟩
+            · simpa [summed, compare, equal, failed, «sketch_or_corrupt/1»] using safe_error _
+            · refine .inr (.inr (.inr (.inr (.inr ⟨size, es, total, error, good, ?_⟩))))
+              simp [summed, equal, read, «sketch_or_corrupt/1»]
         · -- A MinHash sketch.
           intro next rest
           apply safe_extract rest
@@ -144,7 +184,7 @@ theorem decode_safe (input : Term) : Safe («decode/1» input) := by
               show ((112 * a : Nat) : Int) ≤ 458752 by omega, blocks, summed, equal',
               Term.isMember] using safe_error _
           subst equal
-          refine .inr (.inr (.inr (.inr ⟨a, w, shape, good, ?_⟩)))
+          refine .inr (.inr (.inr (.inr (.inl ⟨a, w, shape, good, ?_⟩))))
           simp [-Int.natCast_mul, show (112 : Int) ≤ ((112 * a : Nat) : Int) by omega,
             show ((112 * a : Nat) : Int) ≤ 458752 by omega, blocks, summed, read]
       · -- A Count-Min sketch.

@@ -8,9 +8,10 @@ Probabilistic data structures in pure Elixir, with the parts that can be proven,
 | Have I seen this item? | `Probably.Bloom` |
 | How often was this item added? | `Probably.CountMin` |
 | How similar are these two sets? | `Probably.MinHash` |
+| Which items were added most often? | `Probably.MisraGries` |
 
 ```elixir
-alias Probably.{Bloom, CountMin, HLL, MinHash}
+alias Probably.{Bloom, CountMin, HLL, MinHash, MisraGries}
 
 monday = HLL.new() |> HLL.add_all(["ann", "bob", "cat"])
 tuesday = HLL.new() |> HLL.add_all(["bob", "dan"])
@@ -35,6 +36,11 @@ right = MinHash.new() |> MinHash.add_all(["bob", "cat", "dan"])
 
 MinHash.similarity(left, right)
 #=> 0.5, as two of the four names are in both. With large sets it is typically off by up to 0.016
+
+pages = MisraGries.new(100) |> MisraGries.add_all(["/home", "/about", "/home"])
+
+MisraGries.top(pages, 1)
+#=> [{"/home", 2}], never too high, and too low by at most 1/101 of everything added
 ```
 
 ## What is proven and what is tested
@@ -43,38 +49,48 @@ The laws in `test/laws` are checked by [Lynx](https://github.com/josevalim/lynx)
 translates the compiled code to Lean and verifies a proof about it. They hold for every input,
 not for a sample.
 
-| Proven for every input | Law |
+| Proven for each sketch | Law |
 |---|---|
-| A Bloom filter has no false negatives | `no_false_negatives`, `adding_keeps_members`, `merging_keeps_members` |
-| It says an item is a member exactly when all the item's bits were set | `members_have_their_bits_set` |
-| A Count-Min estimate is never less than the true count, nor more than the total | `never_undercounts`, `merging_never_undercounts`, `adding_others_never_lowers`, `never_exceeds_the_total` |
+| Merging shards gives exactly the sketch of all the items, in any order [1] | `sharding_is_exact`, `order_is_irrelevant` |
+| Merging is commutative and associative [1] | `merge_commutes`, `merge_associates` |
+| Adding or merging again changes nothing [2] | `adding_twice_changes_nothing`, `merge_is_idempotent` |
+| New sketches are valid, and adding and merging keep them so | `new_is_valid`, `add_stays_valid`, `merge_stays_valid` |
+| Decoding an encoded sketch returns the same sketch, also in an Ecto column | `*_round_trips`, `ecto_*_round_trips` |
+| Decoding any term returns a valid sketch or an error, and never raises | `decoding_never_raises` |
+| Neither does loading a column, which never gives a sketch of another kind | `ecto_load_never_raises` |
+
+1. Not for Misra-Gries. Its counts depend a little on the order. What holds in any order, and after
+   any merges, is its guarantee below. `merge_commutes` does hold.
+2. Not for Count-Min and Misra-Gries, which count.
+
+| Proven for one sketch | Law |
+|---|---|
+| **HyperLogLog:** each register holds exactly the highest rank of the items that pick it | `registers_hold_the_highest_rank` |
+| **Bloom:** there are no false negatives | `no_false_negatives`, `adding_keeps_members`, `merging_keeps_members` |
+| An item is a member exactly when all its bits were set | `members_have_their_bits_set` |
+| **Count-Min:** an estimate is never less than the true count, nor more than the total | `never_undercounts`, `merging_never_undercounts`, `adding_others_never_lowers`, `never_exceeds_the_total` |
 | It is exactly the lowest, over all rows, of how many items share a counter there | `estimates_are_the_lowest_count` |
 | Adding an amount raises the item's own estimate by exactly that | `adding_raises_the_estimate_exactly`, `amounts_add_up` |
-| Each HyperLogLog register holds exactly the highest rank of the items that pick it | `registers_hold_the_highest_rank` |
-| MinHash sketches of sets with the same items are equal, and so fully similar | `same_items_make_the_same_sketch`, `a_sketch_is_fully_similar_to_itself` |
+| **MinHash:** sets with the same items have equal sketches, which are fully similar | `same_items_make_the_same_sketch`, `a_sketch_is_fully_similar_to_itself` |
 | A similarity is exactly the share of slots that are the same, from 0 to 1, and the same both ways | `similarity_is_the_share_of_equal_slots`, `similarity_is_between_zero_and_one`, `similarity_goes_both_ways` |
-| Each MinHash slot holds exactly the highest value of its items | `slots_hold_the_highest_value` |
-| Merging shards gives exactly the sketch of all the items | `sharding_is_exact` |
-| The order of items does not matter | `order_is_irrelevant` |
-| Merging is commutative and associative | `merge_commutes`, `merge_associates` |
-| Adding or merging again changes nothing, except in Count-Min, which counts | `adding_twice_changes_nothing`, `merge_is_idempotent` |
-| New sketches are valid, and adding and merging keep them so | `new_is_valid`, `add_stays_valid`, `merge_stays_valid` |
-| Decoding an encoded sketch returns the same sketch | `hll_round_trips`, `bloom_round_trips`, `count_min_round_trips`, `min_hash_round_trips` |
-| Decoding any term returns a valid sketch or an error, and never raises | `decoding_never_raises` |
-| The same two properties for Ecto columns, which also never load a sketch of another kind | `ecto_hll_round_trips`, `ecto_bloom_round_trips`, `ecto_count_min_round_trips`, `ecto_min_hash_round_trips`, `ecto_load_never_raises` |
+| Each slot holds exactly the highest value of its items | `slots_hold_the_highest_value` |
+| **Misra-Gries:** a count is never too high, and too low by at most the error | `never_overcounts`, `undercounts_by_at_most_the_error` |
+| So it stays after adding and merging, in any order | `adding_keeps_counts_right`, `merging_keeps_counts_right` |
+| The error is at most a `size + 1`th of the total, which is exact | `the_error_is_a_small_share_of_the_total`, `the_total_is_exact`, `merging_adds_the_totals` |
+| Every item that makes up more than that is in the top | `frequent_items_are_in_the_top` |
+| The top is in order, has the estimates, and leaves out nothing higher | `the_top_is_in_order`, `the_top_has_the_estimates`, `nothing_left_out_is_higher` |
 
 | Tested, not proven | Why |
 |---|---|
-| How far off estimates are, and how often a Bloom filter is wrong | Statements about random hashes, so they are measured |
+| How far off HyperLogLog, Count-Min and MinHash are, and how often a Bloom filter is wrong | Statements about random hashes, so they are measured |
 | That concurrent merges lose nothing | Depends on the database's locks, so it runs against PostgreSQL |
 
 A proof is only as good as Lynx's model of the Erlang runtime, and it says nothing about speed or
 memory. Proofs are also tied to the compiled code: a harmless refactor, or a new Elixir or OTP
 release, can need a proof to be adjusted.
 
-The laws from `sharding_is_exact` to `merge_stays_valid` are proven for each sketch, apart from the
-exception for Count-Min. Its counters stop at 2^56 - 1, over 72 quadrillion, so an item counted more often than that is
-estimated at that.
+Counters go up to 2^56 - 1, over 72 quadrillion. Count-Min counters stop there, so an item counted
+more often is estimated at that. Misra-Gries raises when its total would get higher.
 
 ## Storing sketches
 
@@ -96,6 +112,7 @@ schema "daily_stats" do
   field :seen_events, Probably.Ecto, sketch: Probably.Bloom, items: 100_000, error_rate: 0.01
   field :page_views, Probably.Ecto, sketch: Probably.CountMin, error: 0.001, confidence: 0.99
   field :buyers, Probably.Ecto, sketch: Probably.MinHash, slots: 1_024
+  field :top_pages, Probably.Ecto, sketch: Probably.MisraGries, size: 100
 end
 ```
 
@@ -115,7 +132,8 @@ Loading a sketch, adding to it and saving it with `Repo.update/2` loses items wh
 do it at once. `test/probably/ecto_test.exs` shows it happening. In a Bloom filter that means
 missing items that were added, so always use `merge/5`.
 
-A retried merge does no harm, with one exception: Count-Min counts the same items again.
+A retried merge does no harm, with two exceptions: Count-Min and Misra-Gries count the same items
+again.
 
 A Bloom filter takes about 1.2 bytes per expected item at 1%, and each merge rewrites all of it.
 Prefer a row per day or per customer to one large filter.
@@ -129,7 +147,7 @@ neither.
 ```console
 mix test --exclude laws        # fast tests
 mix test --only laws           # proofs
-mix run bench/bloom.exs        # timings, also count_min.exs and min_hash.exs
+mix run bench/bloom.exs        # timings, and others in bench
 DATABASE_URL=ecto://postgres:postgres@localhost/probably_test mix test   # everything
 ```
 
