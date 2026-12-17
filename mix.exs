@@ -53,6 +53,7 @@ defmodule Probably.MixProject do
         Sketches: [
           Probably.HLL,
           Probably.Bloom,
+          Probably.BinaryFuse,
           Probably.CountMin,
           Probably.MinHash,
           Probably.MisraGries,
@@ -64,6 +65,7 @@ defmodule Probably.MixProject do
           Probably.Ecto,
           Probably.HLL.Ecto,
           Probably.Bloom.Ecto,
+          Probably.BinaryFuse.Ecto,
           Probably.CountMin.Ecto,
           Probably.MinHash.Ecto,
           Probably.MisraGries.Ecto,

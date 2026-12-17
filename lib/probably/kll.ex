@@ -85,6 +85,10 @@ defmodule Probably.KLL do
   @max_total bsl(1, 56) - 1
   @offset bsl(1, 63)
 
+  defguardp is_count(number) when is_integer(number) and number >= 0
+
+  defguardp is_total(total) when is_integer(total) and total > 0 and total <= @max_total
+
   defguardp is_size(size) when is_integer(size) and size >= @min_size and size <= @max_size
 
   defguardp is_item(item)
@@ -418,9 +422,8 @@ defmodule Probably.KLL do
         room: room,
         levels: levels
       })
-      when is_size(size) and is_integer(total) and total > 0 and total <= @max_total and
-             is_item(lowest) and is_item(highest) and is_integer(over) and over >= 0 and
-             is_integer(under) and under >= 0 and is_integer(room) and room > 0 do
+      when is_size(size) and is_total(total) and is_item(lowest) and is_item(highest) and
+             is_count(over) and is_count(under) and is_integer(room) and room > 0 do
     levels?(levels, lowest, highest) and weight(levels, 1) == total and
       (over + under) * least(size) <= moved(levels, 1, 0) and
       room == sum(capacities(size, levels)) - held(levels)

@@ -1,7 +1,7 @@
 module
 
 public import BlocksChanges
-public import ItemLemmas
+public import SubsetLemmas
 public import MinHashShape
 
 @[expose] public section

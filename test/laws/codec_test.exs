@@ -2,7 +2,19 @@ defmodule Probably.CodecLawsTest do
   use ExUnit.Case, async: true
   use Lynx.Case
 
-  alias Probably.{Blocks, Bloom, Codec, CountMin, HLL, IBLT, KLL, MinHash, MisraGries, Reservoir}
+  alias Probably.{
+    BinaryFuse,
+    Blocks,
+    Bloom,
+    Codec,
+    CountMin,
+    HLL,
+    IBLT,
+    KLL,
+    MinHash,
+    MisraGries,
+    Reservoir
+  }
 
   defp hll(p, registers), do: %HLL{precision: p, registers: registers}
   defp bloom(blocks, hashes, tree), do: %Bloom{blocks: blocks, hashes: hashes, tree: tree}
@@ -32,6 +44,17 @@ defmodule Probably.CodecLawsTest do
 
   defp iblt(width, cells), do: %IBLT{width: width, cells: cells}
 
+  defp binary_fuse(bits, seed, segment_bits, segments, fingerprints, rest) do
+    %BinaryFuse{
+      bits: bits,
+      seed: seed,
+      segment_bits: segment_bits,
+      segments: segments,
+      fingerprints: fingerprints,
+      rest: rest
+    }
+  end
+
   defp valid?(%HLL{} = hll), do: HLL.valid?(hll)
   defp valid?(%Bloom{} = bloom), do: Bloom.valid?(bloom)
   defp valid?(%CountMin{} = sketch), do: CountMin.valid?(sketch)
@@ -40,6 +63,7 @@ defmodule Probably.CodecLawsTest do
   defp valid?(%Reservoir{} = sketch), do: Reservoir.valid?(sketch)
   defp valid?(%KLL{} = sketch), do: KLL.valid?(sketch)
   defp valid?(%IBLT{} = table), do: IBLT.valid?(table)
+  defp valid?(%BinaryFuse{} = filter), do: BinaryFuse.valid?(filter)
   defp valid?(_), do: false
 
   defp decodes_safely?(term) do
@@ -58,6 +82,7 @@ defmodule Probably.CodecLawsTest do
   defp dump(Reservoir, sketch), do: Reservoir.Ecto.dump(sketch, nil, nil)
   defp dump(KLL, sketch), do: KLL.Ecto.dump(sketch, nil, nil)
   defp dump(IBLT, table), do: IBLT.Ecto.dump(table, nil, nil)
+  defp dump(BinaryFuse, filter), do: BinaryFuse.Ecto.dump(filter, nil, nil)
 
   defp load(HLL, column), do: HLL.Ecto.load(column, nil, nil)
   defp load(Bloom, column), do: Bloom.Ecto.load(column, nil, nil)
@@ -67,6 +92,7 @@ defmodule Probably.CodecLawsTest do
   defp load(Reservoir, column), do: Reservoir.Ecto.load(column, nil, nil)
   defp load(KLL, column), do: KLL.Ecto.load(column, nil, nil)
   defp load(IBLT, column), do: IBLT.Ecto.load(column, nil, nil)
+  defp load(BinaryFuse, column), do: BinaryFuse.Ecto.load(column, nil, nil)
 
   defp loads_what_it_dumped?(kind, sketch) do
     {:ok, column} = dump(kind, sketch)
@@ -95,6 +121,8 @@ defmodule Probably.CodecLawsTest do
       "reservoir/lemmas",
       "kll/lemmas",
       "iblt/lemmas",
+      "bytes/lemmas",
+      "binary_fuse/lemmas",
       "codec/postlude"
     ]
 
@@ -221,6 +249,23 @@ defmodule Probably.CodecLawsTest do
       unfold «iblt_round_trips:ensures/2»
       simp only [iblt_eq, BlocksProof.ok_bind, encodes, decodes]
       exact same_found good' good
+      """
+
+    law binary_fuse_round_trips(bits, seed, segment_bits, segments, fingerprints, rest),
+      requires:
+        BinaryFuse.valid?(binary_fuse(bits, seed, segment_bits, segments, fingerprints, rest)),
+      ensures:
+        Codec.decode(
+          Codec.encode(binary_fuse(bits, seed, segment_bits, segments, fingerprints, rest))
+        ) === {:ok, binary_fuse(bits, seed, segment_bits, segments, fingerprints, rest)},
+      proof: ~LEAN"""
+      unfold «binary_fuse_round_trips:requires/6» at requires
+      simp only [binary_fuse_eq, BlocksProof.ok_bind] at requires
+      obtain ⟨b, s, w, g, t, r, rfl, rfl, rfl, rfl, rfl, rfl, good⟩ :=
+        FuseProof.good_of_valid requires
+      obtain ⟨encoded, encodes, decodes, _⟩ := FuseProof.round_trip good
+      unfold «binary_fuse_round_trips:ensures/6»
+      simp only [binary_fuse_eq, BlocksProof.ok_bind, encodes, decodes, Erlang.erlang.«=:=/2_self»]
       """
 
     law decoding_never_raises(term),
@@ -354,17 +399,38 @@ defmodule Probably.CodecLawsTest do
       """
 
     # Whatever the column holds, and whichever sketch it is meant for.
+    law ecto_binary_fuse_round_trips(bits, seed, segment_bits, segments, fingerprints, rest),
+      requires:
+        BinaryFuse.valid?(binary_fuse(bits, seed, segment_bits, segments, fingerprints, rest)),
+      ensures:
+        loads_what_it_dumped?(
+          BinaryFuse,
+          binary_fuse(bits, seed, segment_bits, segments, fingerprints, rest)
+        ),
+      proof: ~LEAN"""
+      unfold «ecto_binary_fuse_round_trips:requires/6» at requires
+      simp only [binary_fuse_eq, BlocksProof.ok_bind] at requires
+      obtain ⟨b, s, w, g, t, r, rfl, rfl, rfl, rfl, rfl, rfl, good⟩ :=
+        FuseProof.good_of_valid requires
+      obtain ⟨encoded, encodes, decodes, some⟩ := FuseProof.round_trip good
+      unfold «ecto_binary_fuse_round_trips:ensures/6» «loads_what_it_dumped?/2»
+      simp only [binary_fuse_eq, BlocksProof.ok_bind, dump_binary_fuse_eq, load_binary_fuse_eq,
+        EctoProof.dump_binary_fuse encodes, EctoProof.load_binary_fuse some decodes]
+      exact Erlang.erlang.«=:=/2_self» _
+      """
+
     law ecto_load_never_raises(column),
       ensures:
         loads_safely?(HLL, column) and loads_safely?(Bloom, column) and
           loads_safely?(CountMin, column) and loads_safely?(MinHash, column) and
           loads_safely?(MisraGries, column) and loads_safely?(Reservoir, column) and
-          loads_safely?(KLL, column) and loads_safely?(IBLT, column),
+          loads_safely?(KLL, column) and loads_safely?(IBLT, column) and
+          loads_safely?(BinaryFuse, column),
       proof: ~LEAN"""
       simp [«ecto_load_never_raises:ensures/1», loads_safely_hll, loads_safely_bloom,
         loads_safely_count_min, loads_safely_min_hash, loads_safely_misra_gries,
         loads_safely_reservoir, loads_safely_kll,
-        loads_safely_iblt]
+        loads_safely_iblt, loads_safely_binary_fuse]
       """
   end
 end

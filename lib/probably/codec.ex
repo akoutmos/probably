@@ -20,10 +20,9 @@ defmodule Probably.Codec do
   | `Probably.MinHash` | 4 | none, so 0 | slots, as big-endian words of 56 bits |
   | `Probably.MisraGries` | 5 | none, so 0 | size in 2 bytes, total and error in 8 bytes each, and then the items in order, with their counts |
   | `Probably.Reservoir` | 6 | none, so 0 | size in 2 bytes, total in 8 bytes, and then the items with the random numbers they drew, from high to low |
-
   | `Probably.KLL` | 7 | none, so 0 | size in 2 bytes, total, over and under in 8 bytes each, and then lists of items: the lowest and the highest, and one for each level |
-
   | `Probably.IBLT` | 8 | none, so 0 | width in 4 bytes, and then the cells in use, in order |
+  | `Probably.BinaryFuse` | 9 | none, so 0 | bits, seed and segment bits in 1 byte each, segments in 4 bytes, the fingerprints cell by cell, and then the hashes that are not among them in 8 bytes each, from low to high |
 
   All numbers are big-endian. An item is a byte 0 and the integer plus `2 ** 63` in 8
   bytes, or a byte 1, the number of bytes of a binary in 2 bytes, and the binary. The
@@ -49,7 +48,7 @@ defmodule Probably.Codec do
   """
 
   import Bitwise
-  alias Probably.{Bloom, CountMin, HLL, IBLT, KLL, MinHash, MisraGries, Reservoir}
+  alias Probably.{BinaryFuse, Bloom, CountMin, HLL, IBLT, KLL, MinHash, MisraGries, Reservoir}
 
   @version 1
   @hll 1
@@ -60,6 +59,7 @@ defmodule Probably.Codec do
   @reservoir 6
   @kll 7
   @iblt 8
+  @binary_fuse 9
   @phash2x2 1
   @no_hash 0
   @range 4_294_967_296
@@ -79,6 +79,7 @@ defmodule Probably.Codec do
           | Reservoir.t()
           | KLL.t()
           | IBLT.t()
+          | BinaryFuse.t()
   @type reason :: :invalid | :corrupt | :unsupported_version
 
   @doc "Encodes a sketch."
@@ -128,6 +129,12 @@ defmodule Probably.Codec do
     content = IBLT.to_bytes(table)
     sum = checksum({@iblt, 0}, content)
     <<"PRBL", @version, @iblt, @phash2x2, 0, sum::32, content::binary>>
+  end
+
+  def encode(%BinaryFuse{} = filter) do
+    content = BinaryFuse.to_bytes(filter)
+    sum = checksum({@binary_fuse, 0}, content)
+    <<"PRBL", @version, @binary_fuse, @phash2x2, 0, sum::32, content::binary>>
   end
 
   @doc """
@@ -195,6 +202,12 @@ defmodule Probably.Codec do
   def decode(<<"PRBL", @version, @iblt, @phash2x2, 0, sum::32, content::binary>>) do
     if checksum({@iblt, 0}, content) == sum,
       do: sketch_or_corrupt(IBLT.from_bytes(content)),
+      else: {:error, :corrupt}
+  end
+
+  def decode(<<"PRBL", @version, @binary_fuse, @phash2x2, 0, sum::32, content::binary>>) do
+    if checksum({@binary_fuse, 0}, content) == sum,
+      do: sketch_or_corrupt(BinaryFuse.from_bytes(content)),
       else: {:error, :corrupt}
   end
 

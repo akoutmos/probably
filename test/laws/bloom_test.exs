@@ -73,7 +73,7 @@ defmodule Probably.BloomLawsTest do
         exact absorb _ _ _
       have member := member_of_bits size has
       unfold «no_false_negatives:ensures/5»
-      simp only [append_cons, BlocksProof.ok_bind, made, member]
+      simp only [ItemsProof.append_cons, BlocksProof.ok_bind, made, member]
       """
 
     law members_have_their_bits_set(blocks, hashes, items, item),

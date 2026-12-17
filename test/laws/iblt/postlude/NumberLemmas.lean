@@ -4,15 +4,15 @@ public import Lynx
 public import Lynx.Modules.Erlang.erlang
 public import Elixir.Probably.IBLT
 public import SizeLemmas
+public import ByteLemmas
 
 @[expose] public section
 
 namespace IBLTProof
 open Lynx Lynx.Term.Bitstring Elixir.Probably.IBLT
+export BytesProof (bin bin_bits bits_bin)
 
 /-! Items as numbers, and back. -/
-
-abbrev bin (bytes : List UInt8) : Term := .bitstring ⟨bytes.toArray⟩ 0 (valid_aligned _)
 
 /-- An integer of at most 64 bits, or a binary of at most 255 bytes. -/
 def Item (t : Term) : Prop :=
@@ -66,9 +66,6 @@ theorem marked_bounds (bytes : List UInt8) :
   rw [marked, decode_append, one, length, pow_bytes]
   rw [length, pow_bytes] at rest
   omega
-
-theorem bin_bits (bytes : List UInt8) : bin bytes = ofBits (toBits ⟨bytes.toArray⟩ 0) :=
-  (ofBits_toBits_aligned _).symm
 
 theorem whole_bits (bytes : List UInt8) : binarySegment (bin bytes) (.atom "all") 8 =
     .ok (ofBits (toBits ⟨bytes.toArray⟩ 0)) := by
@@ -184,22 +181,6 @@ theorem item_number {x : Term} (is : Item x) :
     rw [num_bytes, item_step _ positive other, exact, back, first, extract_some]
     simp only [whole_tail_bits (show (toBits ⟨bytes.toArray⟩ 0).length % 8 = 0 by
       rw [toBits_length_aligned]; omega), show bytes.length + 1 ≤ 256 by omega, ite_true, bin_bits]
-
-/-- Whole bytes are a binary. -/
-theorem bits_bin {bits : List Bool} (whole : bits.length % 8 = 0) :
-    ∃ bytes : List UInt8, ofBits bits = bin bytes ∧ bytes.length * 8 = bits.length := by
-  have whole' : (⟨bits.length % 8, Nat.mod_lt _ (by decide)⟩ : Fin 8) = 0 := Fin.ext whole
-  refine ⟨(pack bits).data.toList, ?_, ?_⟩
-  · unfold ofBits bin; congr
-  · have size := pack_bitSize bits
-    rw [whole'] at size
-    unfold bitSize at size
-    have same : (pack bits).data.toList.length = (pack bits).size := by
-      rw [Array.length_toList]; rfl
-    rw [same]
-    split at size
-    · omega
-    · simpa using size
 
 /-- Any number gives an item, or an error. -/
 theorem item_safe (n : Int) : «item/1» (.integer n) = .ok (.atom "error") ∨

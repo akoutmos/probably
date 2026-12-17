@@ -40,6 +40,10 @@ theorem kll_eq (size total low high over under room levels : Term) :
 theorem iblt_eq (width cells : Term) : «iblt/2» width cells =
     .ok (IBLTProof.struct width cells) := rfl
 
+theorem binary_fuse_eq (bits seed wide segments table rest : Term) :
+    «binary_fuse/6» bits seed wide segments table rest =
+      .ok (FuseProof.struct bits seed wide segments table rest) := rfl
+
 /-- `===` for what loading returns, when the map of cells is in another order. -/
 theorem same_found {width : Nat} {es fs : List (Term × Term)} {content : IBLTProof.Content}
     (left : IBLTProof.Good width es content) (right : IBLTProof.Good width fs content) :
@@ -85,6 +89,9 @@ theorem valid_sketch {module : String} {sketch : Term} (is : Sketch module sketc
   | iblt is =>
     obtain ⟨_, _, _, good, rfl⟩ := is
     simp [Term.getMapKeys, IBLTProof.valid_of_good good]
+  | binary_fuse is =>
+    obtain ⟨_, _, _, _, _, _, good, rfl⟩ := is
+    simp [Term.getMapKeys, FuseProof.valid_of_good good]
 
 /-! The helpers for columns call the Ecto type of a sketch. -/
 
@@ -179,5 +186,15 @@ theorem load_iblt_eq (column : Term) : «load/2» (.atom "Elixir.Probably.IBLT")
 theorem loads_safely_iblt (column : Term) :
     «loads_safely?/2» (.atom "Elixir.Probably.IBLT") column = .ok Term.true := by
   safely load_iblt_eq, EctoProof.iblt_loads column (loader := .atom "nil") (params := .atom "nil")
+
+theorem dump_binary_fuse_eq (sketch : Term) : «dump/2» (.atom "Elixir.Probably.BinaryFuse") sketch =
+    Elixir.Probably.BinaryFuse.Ecto.«dump/3» sketch (.atom "nil") (.atom "nil") := rfl
+
+theorem load_binary_fuse_eq (column : Term) : «load/2» (.atom "Elixir.Probably.BinaryFuse") column =
+    Elixir.Probably.BinaryFuse.Ecto.«load/3» column (.atom "nil") (.atom "nil") := rfl
+
+theorem loads_safely_binary_fuse (column : Term) :
+    «loads_safely?/2» (.atom "Elixir.Probably.BinaryFuse") column = .ok Term.true := by
+  safely load_binary_fuse_eq, EctoProof.binary_fuse_loads column (loader := .atom "nil") (params := .atom "nil")
 
 end Elixir.Probably.CodecLawsTest

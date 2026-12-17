@@ -36,7 +36,7 @@ defmodule Probably.IBLTLawsTest do
   end
 
   laws "IBLT" do
-    postlude ["hashes/lemmas", "entries/lemmas", "iblt/lemmas", "iblt/postlude"]
+    postlude ["hashes/lemmas", "bytes/lemmas", "entries/lemmas", "iblt/lemmas", "iblt/postlude"]
 
     # Reached only for items and sizes that the laws rule out.
     cutoff(&ArgumentError.exception/1)

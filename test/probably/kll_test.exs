@@ -178,9 +178,9 @@ defmodule Probably.KLLTest do
   end
 
   test "items are floats and integers of 64 bits" do
-    items = [-(2 ** 63), -1, 0, 2 ** 63 - 1, -1.5, -0.0, 5.0e-324, 1.7976931348623157e308]
+    items = [-(2 ** 63), -1, 0, 2 ** 63 - 1, -1.5, -0.0, 5.0e-324, 1.7_976_931_348_623_157e308]
     sketch = KLL.add_all(KLL.new(), items)
-    assert KLL.quantiles(sketch, [0, 1]) == [-(2 ** 63), 1.7976931348623157e308]
+    assert KLL.quantiles(sketch, [0, 1]) == [-(2 ** 63), 1.7_976_931_348_623_157e308]
     assert Codec.decode(Codec.encode(sketch)) === {:ok, sketch}
 
     for item <- [-(2 ** 63) - 1, 2 ** 63, "1", :a, nil, {1}] do

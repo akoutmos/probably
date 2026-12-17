@@ -23,4 +23,9 @@ theorem proper_list {xs : Term} (proper : Elixir.Probably.LawHelpers.«proper_li
     rw [Elixir.Probably.LawHelpers.«proper_list?/1».eq_def] at proper
     split at proper <;> simp_all
 
+/-- A list with an item somewhere in it. -/
+theorem append_cons (left right : List Term) (item : Term) :
+    Erlang.erlang.«++/2» (Term.list left) (.cons item (Term.list right)) =
+      .ok (Term.list (left ++ item :: right)) := Erlang.erlang.«++/2_lists» left (item :: right)
+
 end ItemsProof

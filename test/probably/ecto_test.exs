@@ -4,6 +4,7 @@ defmodule Probably.EctoTest do
   alias Ecto.Changeset
 
   alias Probably.{
+    BinaryFuse,
     Bloom,
     Codec,
     CountMin,
@@ -49,6 +50,8 @@ defmodule Probably.EctoTest do
             {~r/:size in 8..65_535/, KLL.Ecto, size: 200.0},
             {~r/:differences in 1..1_000_000/, IBLT.Ecto, differences: 0},
             {~r/:differences in 1..1_000_000/, IBLT.Ecto, differences: nil},
+            {~r/:bits to be 8 or 16/, BinaryFuse.Ecto, bits: 32},
+            {~r/:bits to be 8 or 16/, BinaryFuse.Ecto, bits: 8.0},
             {~r/is too large/, Bloom.Ecto, items: 10 ** 12}
           ] do
         assert_raise ArgumentError, message, fn -> type.init(opts) end
@@ -69,6 +72,7 @@ defmodule Probably.EctoTest do
       assert Reservoir.Ecto.init([]).size == Reservoir.new().size
       assert KLL.Ecto.init([]).size == KLL.new().size
       assert IBLT.Ecto.init([]).width == IBLT.new().width
+      assert BinaryFuse.Ecto.init([]).bits == BinaryFuse.new([]).bits
     end
 
     test "give the sizes that new/2 does" do
@@ -96,7 +100,8 @@ defmodule Probably.EctoTest do
             top_pages: MisraGries.add(MisraGries.new(10_000), 1),
             sampled_visits: Reservoir.add(Reservoir.new(10_000), 1),
             response_times: KLL.add(KLL.new(20_000), 1),
-            customer_ids: IBLT.add(IBLT.new(20), 1)
+            customer_ids: IBLT.add(IBLT.new(20), 1),
+            blocked_addresses: BinaryFuse.new([1], 16)
           ] do
         assert %{valid?: true, changes: changes} = cast(field, sketch)
         assert changes == %{field => sketch}
@@ -133,6 +138,9 @@ defmodule Probably.EctoTest do
 
       assert errors(cast(:customer_ids, IBLT.new())) ==
                %{customer_ids: ["must be made for 20 differences"]}
+
+      assert errors(cast(:blocked_addresses, BinaryFuse.new([1]))) ==
+               %{blocked_addresses: ["must have fingerprints of 16 bits"]}
     end
 
     test "rejects bytes, malformed sketches, other sketches and other terms" do
@@ -144,6 +152,7 @@ defmodule Probably.EctoTest do
       reservoir = Reservoir.new(10_000)
       kll = KLL.new(20_000)
       iblt = IBLT.new(20)
+      fuse = BinaryFuse.new([1], 16)
 
       for {field, values} <- [
             visitors: [Codec.encode(hll), %{hll | registers: "short"}, bloom, count_min, min_hash],
@@ -153,7 +162,8 @@ defmodule Probably.EctoTest do
             top_pages: [Codec.encode(misra_gries), %{misra_gries | counts: %{a: 1}}, hll, bloom],
             sampled_visits: [Codec.encode(reservoir), %{reservoir | count: 1}, misra_gries],
             response_times: [Codec.encode(kll), %{kll | levels: []}, reservoir],
-            customer_ids: [Codec.encode(iblt), %{iblt | cells: %{0 => 1}}, kll]
+            customer_ids: [Codec.encode(iblt), %{iblt | cells: %{0 => 1}}, kll],
+            blocked_addresses: [Codec.encode(fuse), %{fuse | fingerprints: <<>>}, bloom]
           ],
           value <- values ++ ["text", 1, %{}, ~D[2026-12-16]] do
         refute cast(field, value).valid?
@@ -170,7 +180,8 @@ defmodule Probably.EctoTest do
       {MisraGries.new(), MisraGries.Ecto, []},
       {Reservoir.new(), Reservoir.Ecto, []},
       {KLL.new(), KLL.Ecto, []},
-      {IBLT.new(), IBLT.Ecto, []}
+      {IBLT.new(), IBLT.Ecto, []},
+      {BinaryFuse.new([]), BinaryFuse.Ecto, []}
     ]
 
     for {sketch, type, opts} <- columns, {other, _, _} <- columns, sketch != other do
@@ -193,12 +204,45 @@ defmodule Probably.EctoTest do
           {MisraGries.new(5), MisraGries.Ecto, []},
           {Reservoir.new(5), Reservoir.Ecto, []},
           {KLL.new(8), KLL.Ecto, []},
-          {IBLT.new(5), IBLT.Ecto, []}
+          {IBLT.new(5), IBLT.Ecto, []},
+          {BinaryFuse.new([1], 16), BinaryFuse.Ecto, []}
         ] do
       params = type.init(opts)
       assert {:ok, column} = type.dump(sketch, nil, params)
       assert type.load(column, nil, params) == {:ok, sketch}
     end
+  end
+end
+
+# A binary fuse filter is replaced, never merged, so the tests below are not for it.
+defmodule Probably.EctoBinaryFuseTest do
+  use ExUnit.Case, async: false
+
+  alias Ecto.Changeset
+  alias Probably.{BinaryFuse, DailyStats, TestRepo}
+
+  @day ~D[2026-12-16]
+
+  @tag :postgres
+  test "round trips, and can be replaced" do
+    TestRepo.delete_all(DailyStats)
+    filter = BinaryFuse.new(1..1_000, 16)
+    row = TestRepo.insert!(%DailyStats{day: @day, blocked_addresses: filter})
+    assert TestRepo.get!(DailyStats, row.id).blocked_addresses === filter
+
+    for value <- [BinaryFuse.new(1..2_000, 16), nil] do
+      row |> Changeset.change(blocked_addresses: value) |> TestRepo.update!()
+      assert TestRepo.get!(DailyStats, row.id).blocked_addresses === value
+    end
+  end
+
+  test "merge says what to do instead" do
+    assert_raise ArgumentError, ~r/cannot be merged: make a new one of all items/, fn ->
+      filter = BinaryFuse.new([1], 16)
+      Probably.Ecto.merge(TestRepo, %DailyStats{day: @day}, :blocked_addresses, filter)
+    end
+
+    refute {:merge, 3} in BinaryFuse.Ecto.__info__(:functions)
   end
 end
 

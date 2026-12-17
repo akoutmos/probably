@@ -66,6 +66,7 @@ defmodule Probably.MinHashLawsTest do
       "blocks/changes",
       "hashes/lemmas",
       "items/lemmas",
+      "subsets/lemmas",
       "min_hash/lemmas",
       "min_hash/postlude"
     ]

@@ -9,6 +9,7 @@ public import Elixir.Probably.MisraGries.Ecto
 public import Elixir.Probably.Reservoir.Ecto
 public import Elixir.Probably.KLL.Ecto
 public import Elixir.Probably.IBLT.Ecto
+public import Elixir.Probably.BinaryFuse.Ecto
 
 @[expose] public section
 
@@ -199,5 +200,23 @@ theorem load_iblt {fields : List (Term × Term)} {loader params encoded : Term}
     Elixir.Probably.IBLT.Ecto.«load/3» encoded loader params =
       .ok (.tuple #[.atom "ok", struct "Elixir.Probably.IBLT" fields]) := by
   reloads Elixir.Probably.IBLT.Ecto.«load/3», some, decodes
+
+theorem binary_fuse_loads (column : Term) {loader params : Term} :
+    Loads "Elixir.Probably.BinaryFuse" column
+      (Elixir.Probably.BinaryFuse.Ecto.«load/3» column loader params) := by
+  loads Elixir.Probably.BinaryFuse.Ecto.«load/3», "Elixir.Probably.BinaryFuse", column
+
+theorem dump_binary_fuse {fields : List (Term × Term)} {dumper params encoded : Term}
+    (encodes : «encode/1» (struct "Elixir.Probably.BinaryFuse" fields) = .ok encoded) :
+    Elixir.Probably.BinaryFuse.Ecto.«dump/3» (struct "Elixir.Probably.BinaryFuse" fields) dumper params =
+      .ok (.tuple #[.atom "ok", encoded]) := by
+  dumps Elixir.Probably.BinaryFuse.Ecto.«dump/3», encodes
+
+theorem load_binary_fuse {fields : List (Term × Term)} {loader params encoded : Term}
+    (some : encoded ≠ .atom "nil") (decodes : «decode/1» encoded =
+      .ok (.tuple #[.atom "ok", struct "Elixir.Probably.BinaryFuse" fields])) :
+    Elixir.Probably.BinaryFuse.Ecto.«load/3» encoded loader params =
+      .ok (.tuple #[.atom "ok", struct "Elixir.Probably.BinaryFuse" fields]) := by
+  reloads Elixir.Probably.BinaryFuse.Ecto.«load/3», some, decodes
 
 end EctoProof

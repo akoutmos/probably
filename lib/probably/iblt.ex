@@ -16,8 +16,8 @@ defmodule Probably.IBLT do
 
   Then `difference/2` returns `{:error, :too_many}`, and larger tables are needed. With
   as many differences as a table is made for, that happens less than once in a
-  thousand times. With twice as many it nearly always does. Both tables must be made
-  for the same number.
+  thousand times. With twice as many it always does, unless the table is small. Both
+  tables must be made for the same number.
 
   ## What is proven
 

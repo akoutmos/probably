@@ -7,9 +7,14 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
     #     That is either what `init/1` returned or another sketch, so use the same
     #     keys as the sketch does
     #   * `misfit/1` - the error for a sketch that does not fit
+    #
+    # `merge: false` is for sketches that cannot be merged.
     @moduledoc false
 
-    defmacro __using__(sketch: module) do
+    defmacro __using__(opts) do
+      module = Keyword.fetch!(opts, :sketch)
+      merge = if Keyword.get(opts, :merge, true), do: merge(module)
+
       quote do
         use Ecto.ParameterizedType
 
@@ -51,8 +56,14 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
 
         def dump(_, _dumper, _params), do: :error
 
-        # Merges a sketch into what the column holds, for `Probably.Ecto.merge/5`.
-        # The first sketch decides which ones can be merged later, so it must fit.
+        unquote(merge)
+      end
+    end
+
+    # Merges a sketch into what the column holds, for `Probably.Ecto.merge/5`.
+    # The first sketch decides which ones can be merged later, so it must fit.
+    defp merge(module) do
+      quote do
         @doc false
         def merge(nil, sketch, params), do: cast(sketch, params)
 

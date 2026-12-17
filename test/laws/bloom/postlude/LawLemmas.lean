@@ -83,10 +83,6 @@ theorem bits_of_member {n k : Nat} (size : Size n k) {w : Bits} {item : Term}
   | true => exact means.mp rfl
   | false => rw [returned] at member; simp at member
 
-theorem append_cons (left right : List Term) (item : Term) :
-    Erlang.erlang.«++/2» (Term.list left) (.cons item (Term.list right)) =
-      .ok (Term.list (left ++ item :: right)) := Erlang.erlang.«++/2_lists» left (item :: right)
-
 /-- A filter that has an item's bits among its own has the item. -/
 theorem member_of_bits {n k : Nat} (size : Size n k) {w : Bits} {item : Term}
     (has : orBits w (itemBits n k item) = w) :
