@@ -1,6 +1,6 @@
 module
 
-public import ValidLemmas
+public import MergeLemmas
 
 @[expose] public section
 

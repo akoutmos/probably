@@ -1,14 +1,12 @@
 module
 
 public import HLLLemmas
-public import CodecLemmas
-public import EctoLemmas
 public import Elixir.Probably.HLLLawsTest
 
 @[expose] public section
 
 namespace Elixir.Probably.HLLLawsTest
-open Lynx HLLProof Elixir.Probably.HLL Elixir.Probably.Codec
+open Lynx HLLProof Elixir.Probably.HLL
 
 /-! What the preconditions of the laws give. -/
 

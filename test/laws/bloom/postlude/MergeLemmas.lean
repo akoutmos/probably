@@ -7,33 +7,6 @@ public import BloomLemmas
 namespace BloomProof
 open Lynx Elixir.Probably.Bloom
 
-/-! Tuples as lists, which is how merging and checking go through them. -/
-
-/-- The entries of `tuple n f`. -/
-def entries : Nat → (Nat → Term) → List Term
-  | 0, _ => []
-  | n + 1, f => f 0 :: entries n fun i => f (i + 1)
-
-theorem toList_tuple (n : Nat) : ∀ f : Nat → Term,
-    (Array.ofFn (n := n) fun i => f i).toList = entries n f := by
-  induction n with
-  | zero => intro f; simp [entries]
-  | succ n ih =>
-    intro f
-    have rest := ih fun i => f (i + 1)
-    simp only [Array.toList_ofFn] at rest ⊢
-    rw [List.ofFn_succ, entries, ← rest]
-    rfl
-
-theorem to_list_returns (n : Nat) (f : Nat → Term) :
-    Erlang.erlang.«tuple_to_list/1» (tuple n f) = .ok (Term.list (entries n f)) := by
-  simp only [Erlang.erlang.«tuple_to_list/1», tuple, toList_tuple]
-
-theorem to_tuple_returns {n : Nat} (f : Nat → Term) (small : n < 16777216) :
-    Erlang.erlang.«list_to_tuple/1» (Term.list (entries n f)) = .ok (tuple n f) := by
-  rw [← toList_tuple]
-  simp [Erlang.erlang.«list_to_tuple/1», tuple, small]
-
 /-! Merging. -/
 
 theorem merge_words_returns (n : Nat) : ∀ w v : Block,
@@ -86,14 +59,6 @@ theorem merge_nodes_returns {shift : Nat} (n : Nat) : ∀ f g r : Nat → Term,
       · rename_i eq _; cases eq
       · rename_i other _ _
         exact (other _ _ _ _ rfl rfl).elim
-
-theorem children_small {l n : Nat} (most : n ≤ 2 ^ (5 * (l + 2))) :
-    (n - 1) / 2 ^ (5 * (l + 1)) + 1 < 16777216 := by
-  have wide : 2 ^ (5 * (l + 2)) = 2 ^ (5 * (l + 1)) * 32 := by
-    rw [show 5 * (l + 2) = 5 * (l + 1) + 5 by omega, Nat.pow_add]
-  have positive := Nat.two_pow_pos (5 * (l + 1))
-  have : (n - 1) / 2 ^ (5 * (l + 1)) ≤ 32 := Nat.div_le_of_le_mul (by omega)
-  omega
 
 theorem merge_node_returns (w v : Bits) (l : Nat) : ∀ first n : Nat, n ≤ 2 ^ (5 * (l + 1)) →
     «merge_node/3» (tree w l first n) (tree v l first n) (.integer (5 * l : Nat)) =

@@ -62,7 +62,8 @@ defmodule Probably.Bloom do
 
   # Half of the hash seeds a generator that picks the bits within a block:
   # x -> x * multiplier + 1, modulo 2 ** 29. All products stay small integers.
-  # Never change these, or filters that were stored lose their items.
+  # Never change these, or stored filters lose their items. `Probably.Codec` would
+  # need a new number for such a sketch.
   @seed_bits 29
   @seed_mask bsl(1, @seed_bits) - 1
   @multiplier 331_804_573
@@ -256,7 +257,8 @@ defmodule Probably.Bloom do
   @doc """
   Whether a term is a well-formed filter.
 
-  Every function here returns valid filters when given valid ones.
+  Every function here returns valid filters when given valid ones, and
+  `Probably.Codec.decode/1` never returns an invalid one.
   """
   @spec valid?(term()) :: boolean()
   def valid?(%Bloom{blocks: blocks, hashes: hashes, tree: tree}) when is_size(blocks, hashes),
@@ -295,6 +297,74 @@ defmodule Probably.Bloom do
 
   defp valid_words?([]), do: true
   defp valid_words?(_), do: false
+
+  # The bits of a filter, block by block, for `Probably.Codec`. A word is 7 bytes,
+  # so a block is 112.
+  @doc false
+  def to_bytes(%Bloom{blocks: blocks, tree: tree}) when is_integer(blocks),
+    do: write_node(tree, shift(blocks), <<>>)
+
+  defp write_node(node, 0, bytes), do: write_blocks(Tuple.to_list(node), bytes)
+  defp write_node(node, shift, bytes), do: write_nodes(Tuple.to_list(node), shift, bytes)
+
+  defp write_nodes([node | nodes], shift, bytes),
+    do: write_nodes(nodes, shift, write_node(node, shift - @fanout_bits, bytes))
+
+  defp write_nodes([], _shift, bytes), do: bytes
+
+  defp write_blocks([block | blocks], bytes),
+    do: write_blocks(blocks, write_words(Tuple.to_list(block), bytes))
+
+  defp write_blocks([], bytes), do: bytes
+
+  defp write_words([word | words], bytes),
+    do: write_words(words, <<bytes::binary, word::@word_bits>>)
+
+  defp write_words([], bytes), do: bytes
+
+  # The filter that `to_bytes/1` wrote. There must be 112 bytes for each block.
+  @doc false
+  def from_bytes(blocks, hashes, bytes) when is_size(blocks, hashes) do
+    {tree, _rest} = read_node(bytes, blocks, shift(blocks))
+    %Bloom{blocks: blocks, hashes: hashes, tree: tree}
+  end
+
+  defp read_node(bytes, blocks, 0) do
+    {nodes, rest} = read_blocks(bytes, blocks)
+    {List.to_tuple(nodes), rest}
+  end
+
+  defp read_node(bytes, blocks, shift) do
+    {nodes, rest} = read_nodes(bytes, blocks, shift)
+    {List.to_tuple(nodes), rest}
+  end
+
+  defp read_nodes(bytes, blocks, shift) when blocks <= bsl(1, shift) do
+    {node, rest} = read_node(bytes, blocks, shift - @fanout_bits)
+    {[node], rest}
+  end
+
+  defp read_nodes(bytes, blocks, shift) do
+    full = bsl(1, shift)
+    {node, rest} = read_node(bytes, full, shift - @fanout_bits)
+    {nodes, rest} = read_nodes(rest, blocks - full, shift)
+    {[node | nodes], rest}
+  end
+
+  defp read_blocks(bytes, 0), do: {[], bytes}
+
+  defp read_blocks(bytes, left) do
+    {words, rest} = read_words(bytes, @block_words)
+    {blocks, rest} = read_blocks(rest, left - 1)
+    {[List.to_tuple(words) | blocks], rest}
+  end
+
+  defp read_words(bytes, 0), do: {[], bytes}
+
+  defp read_words(<<word::@word_bits, bytes::binary>>, left) do
+    {words, rest} = read_words(bytes, left - 1)
+    {[word | words], rest}
+  end
 
   # The most items a block can hold on average at an error rate, and the number
   # of bits per item that allows it.

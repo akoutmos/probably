@@ -1,6 +1,6 @@
 module
 
-public import MergeLemmas
+public import BloomShape
 
 @[expose] public section
 
@@ -13,27 +13,6 @@ def Small (w : Block) : Prop := ∀ j, w j < 2 ^ 56
 def Good (w : Bits) : Prop := ∀ i, Small (w i)
 
 theorem noBits_good : Good noBits := fun _ _ => Nat.two_pow_pos 56
-
-theorem or_good {w v : Bits} (hw : Good w) (hv : Good v) : Good (orBits w v) :=
-  fun i j => Nat.or_lt_two_pow (hw i j) (hv i j)
-
-theorem pattern_small (k : Nat) : ∀ seed, Small (pattern seed k) := by
-  induction k with
-  | zero => intro _ _; exact Nat.two_pow_pos 56
-  | succ k ih =>
-    intro seed j
-    refine Nat.or_lt_two_pow ?_ (ih _ j)
-    unfold oneBit
-    split
-    · exact Nat.pow_lt_pow_right (by decide) (Nat.mod_lt _ (by decide))
-    · exact Nat.two_pow_pos 56
-
-theorem hashBits_good (n k h : Nat) : Good (hashBits n k h) := by
-  intro i j
-  unfold hashBits
-  split
-  · exact pattern_small _ _ _
-  · exact Nat.two_pow_pos 56
 
 /-- A check that goes through a list returns true when each entry passes. -/
 theorem valid_words_iff (n : Nat) : ∀ f : Nat → Term,
@@ -140,21 +119,6 @@ theorem valid_blocks_iff (n : Nat) : ∀ f : Nat → Term,
         rw [same, block, is_tuple_returns] at other
         simp at other
       simp [other, none]
-
-/-- A tree depends only on the blocks in it. -/
-theorem tree_same {w v : Bits} (l : Nat) : ∀ first first' n : Nat,
-    (∀ b < n, w (first + b) = v (first' + b)) → tree w l first n = tree v l first' n := by
-  induction l with
-  | zero =>
-    intro first first' n same
-    simp only [tree]
-    exact tuple_congr fun i lt => by rw [same i lt]
-  | succ l ih =>
-    intro first first' n same
-    simp only [tree]
-    refine tuple_congr fun i _ => ih _ _ _ fun b lt => ?_
-    rw [Nat.add_assoc, Nat.add_assoc]
-    exact same _ (by omega)
 
 theorem valid_nodes_iff (l n : Nat) : ∀ (f : Nat → Term) (m : Nat), 1 ≤ m →
     (m - 1) / 2 ^ (5 * (l + 1)) + 1 = n →

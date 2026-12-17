@@ -46,7 +46,7 @@ defmodule Probably.BloomLawsTest do
   defp has?([_ | bits], bit), do: has?(bits, bit)
 
   laws "Bloom" do
-    postlude "bloom/postlude"
+    postlude ["bloom/lemmas", "bloom/postlude"]
 
     # Reached only when two sizes differ, which the laws rule out.
     cutoff(&ArgumentError.exception/1)

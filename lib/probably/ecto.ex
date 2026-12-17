@@ -93,8 +93,9 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
 
     def load(binary, _loader, _params) do
       case Codec.decode(binary) do
-        {:ok, hll} -> {:ok, hll}
-        {:error, _reason} -> :error
+        {:ok, %HLL{} = hll} -> {:ok, hll}
+        # Damaged, or a sketch of another kind.
+        _ -> :error
       end
     end
 

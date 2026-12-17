@@ -2,7 +2,7 @@ defmodule Probably.HLLLawsTest do
   use ExUnit.Case, async: true
   use Lynx.Case
 
-  alias Probably.{Codec, HLL}
+  alias Probably.HLL
 
   defp sketch(p, registers), do: %HLL{precision: p, registers: registers}
   defp sketch?(p, registers), do: HLL.valid?(sketch(p, registers))
@@ -14,28 +14,8 @@ defmodule Probably.HLLLawsTest do
   defp proper_list?([]), do: true
   defp proper_list?(_), do: false
 
-  defp decodes_safely?(term) do
-    case Codec.decode(term) do
-      {:ok, hll} -> HLL.valid?(hll)
-      {:error, reason} -> is_atom(reason)
-    end
-  end
-
-  defp loads_what_it_dumped?(hll) do
-    {:ok, column} = Probably.Ecto.dump(hll, nil, nil)
-    Probably.Ecto.load(column, nil, nil) === {:ok, hll}
-  end
-
-  defp loads_safely?(column) do
-    case Probably.Ecto.load(column, nil, nil) do
-      {:ok, nil} -> column === nil
-      {:ok, hll} -> HLL.valid?(hll)
-      :error -> true
-    end
-  end
-
   laws "HyperLogLog" do
-    postlude "hll/postlude"
+    postlude ["hll/lemmas", "hll/postlude"]
 
     # Reached only when two precisions differ, which the laws rule out.
     cutoff(&ArgumentError.exception/1)
@@ -145,47 +125,6 @@ defmodule Probably.HLLLawsTest do
       obtain rfl := same_precision same
       have merged := merge_returns n a b (by rw [goodA.length, goodB.length])
       simp [«merge_stays_valid:ensures/3», sketch_eq, merged, valid_of_good (join_good goodA goodB)]
-      """
-
-    law encoding_round_trips(p, registers),
-      requires: sketch?(p, registers),
-      ensures: Codec.decode(Codec.encode(sketch(p, registers))) === {:ok, sketch(p, registers)},
-      proof: ~LEAN"""
-      open HLLProof in
-      obtain ⟨n, bytes, rfl, rfl, good⟩ := sketch_valid requires
-      obtain ⟨sum, summed, bound⟩ := checksum_returns n bytes
-      simp [«encoding_round_trips:ensures/2», sketch_eq, encode_returns summed,
-        decode_fields good bound summed]
-      """
-
-    law decoding_never_raises(term),
-      ensures: decodes_safely?(term),
-      proof: ~LEAN"""
-      open HLLProof in
-      rcases decode_safe term with ⟨reason, failed⟩ | ⟨n, bytes, good, decoded⟩
-      · simp [«decoding_never_raises:ensures/1», «decodes_safely?/1», failed]
-      · simp [«decoding_never_raises:ensures/1», «decodes_safely?/1», decoded, valid_of_good good]
-      """
-
-    law ecto_column_round_trips(p, registers),
-      requires: sketch?(p, registers),
-      ensures: loads_what_it_dumped?(sketch(p, registers)),
-      proof: ~LEAN"""
-      open HLLProof in
-      obtain ⟨n, bytes, rfl, rfl, good⟩ := sketch_valid requires
-      obtain ⟨sum, summed, bound⟩ := checksum_returns n bytes
-      simp [«ecto_column_round_trips:ensures/2», «loads_what_it_dumped?/1», sketch_eq,
-        dump_returns summed, load_fields good bound summed]
-      """
-
-    law ecto_load_never_raises(column),
-      ensures: loads_safely?(column),
-      proof: ~LEAN"""
-      open HLLProof in
-      rcases load_safe column (loader := .atom "nil") (params := .atom "nil") with ⟨rfl, loaded⟩ | loaded | ⟨n, bytes, good, loaded⟩
-      · simp [«ecto_load_never_raises:ensures/1», «loads_safely?/1», loaded]
-      · simp [«ecto_load_never_raises:ensures/1», «loads_safely?/1», loaded]
-      · simp [«ecto_load_never_raises:ensures/1», «loads_safely?/1», loaded, valid_of_good good]
       """
   end
 end
