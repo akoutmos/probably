@@ -6,16 +6,21 @@ defmodule Probably.Codec do
   |---|---|
   | 4 | `"PRBL"` |
   | 1 | format version, currently 1 |
-  | 1 | sketch: 1 is `Probably.HLL`, 2 is `Probably.Bloom` |
+  | 1 | sketch: 1 is `Probably.HLL`, 2 is `Probably.Bloom`, 3 is `Probably.CountMin` |
   | 1 | hash: 1 is `Probably.Hash` |
   | 1 | parameter of the sketch |
-  | 4 | checksum of the parameter and the content, big-endian |
+  | 4 | checksum, big-endian |
   | rest | content of the sketch |
 
   | Sketch | Parameter | Content |
   |---|---|---|
   | `Probably.HLL` | precision | registers, one byte each |
   | `Probably.Bloom` | bits per item | blocks of 112 bytes, as 16 big-endian words of 56 bits |
+  | `Probably.CountMin` | depth | counters row by row, as big-endian words of 56 bits |
+
+  The checksum is of the parameter and the content. For `Probably.CountMin` it is
+  of the number of the sketch too, as its content looks like that of a Bloom
+  filter. Give any further sketch the same.
 
   Two properties are proven for every input in `test/laws/codec_test.exs`:
   decoding an encoded sketch returns the same sketch, and decoding any term at
@@ -26,19 +31,21 @@ defmodule Probably.Codec do
   """
 
   import Bitwise
-  alias Probably.{Bloom, HLL}
+  alias Probably.{Bloom, CountMin, HLL}
 
   @version 1
   @hll 1
   @bloom 2
+  @count_min 3
   @phash2x2 1
   @range 4_294_967_296
 
   @block_bytes 112
   @max_blocks 33_554_432
   @max_hashes 32
+  @max_depth 32
 
-  @type sketch :: HLL.t() | Bloom.t()
+  @type sketch :: HLL.t() | Bloom.t() | CountMin.t()
   @type reason :: :invalid | :corrupt | :unsupported_version
 
   @doc "Encodes a sketch."
@@ -50,6 +57,13 @@ defmodule Probably.Codec do
   def encode(%Bloom{hashes: hashes} = bloom) do
     words = Bloom.to_bytes(bloom)
     <<"PRBL", @version, @bloom, @phash2x2, hashes, checksum(hashes, words)::32, words::binary>>
+  end
+
+  def encode(%CountMin{depth: depth} = sketch) do
+    words = CountMin.to_bytes(sketch)
+
+    sum = checksum({@count_min, depth}, words)
+    <<"PRBL", @version, @count_min, @phash2x2, depth, sum::32, words::binary>>
   end
 
   @doc """
@@ -75,6 +89,15 @@ defmodule Probably.Codec do
              rem(byte_size(words), @block_bytes) == 0 do
     if checksum(hashes, words) == sum,
       do: {:ok, Bloom.from_bytes(div(byte_size(words), @block_bytes), hashes, words)},
+      else: {:error, :corrupt}
+  end
+
+  def decode(<<"PRBL", @version, @count_min, @phash2x2, depth, sum::32, words::binary>>)
+      when depth >= 1 and depth <= @max_depth and byte_size(words) >= @block_bytes and
+             byte_size(words) <= @max_blocks * @block_bytes and
+             rem(byte_size(words), @block_bytes * depth) == 0 do
+    if checksum({@count_min, depth}, words) == sum,
+      do: {:ok, CountMin.from_bytes(div(byte_size(words), @block_bytes * depth), depth, words)},
       else: {:error, :corrupt}
   end
 

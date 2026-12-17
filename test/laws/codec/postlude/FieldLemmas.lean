@@ -21,10 +21,10 @@ def fields (kind : Int) (parameter sum : Nat) (content : List Bool) : List Bool 
     (integerBits 1 8 false ++ (integerBits parameter 8 false ++ (integerBits sum 32 false ++
       content)))))
 
-theorem checksum_returns (n : Nat) (content : Term) :
-    ∃ sum : Nat, «checksum/2» (.integer n) content = .ok (.integer sum) ∧ sum < 2 ^ 32 := by
+theorem checksum_returns (parameter content : Term) :
+    ∃ sum : Nat, «checksum/2» parameter content = .ok (.integer sum) ∧ sum < 2 ^ 32 := by
   obtain ⟨sum, returns, bound⟩ := Erlang.erlang.phash2_range_bounded
-    (.tuple #[.integer n, content]) (2 ^ 32) (by decide) (by decide)
+    (.tuple #[parameter, content]) (2 ^ 32) (by decide) (by decide)
   exact ⟨sum, returns, bound⟩
 
 theorem field (value : Nat) (width : Nat) (tail : List Bool) (bound : value < 2 ^ width) :

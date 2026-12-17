@@ -2,6 +2,7 @@ module
 
 public import HLLCodecLemmas
 public import BloomCodecLemmas
+public import CountMinCodecLemmas
 public meta import Lean.Elab.Tactic
 
 @[expose] public section
@@ -17,8 +18,10 @@ def Safe (result : Except Exception Term) : Prop :=
   (∃ reason, result = .ok (.tuple #[.atom "error", .atom reason])) ∨
     (∃ (n : Nat) (bytes : List UInt8), HLLProof.Good n bytes ∧
       result = .ok (.tuple #[.atom "ok", sk (.integer n) (bin bytes)])) ∨
-    ∃ (n k : Nat) (w : Bits), Size n k ∧ BlocksProof.Good w ∧
-      result = .ok (.tuple #[.atom "ok", filter n k w])
+    (∃ (n k : Nat) (w : Bits), Size n k ∧ BlocksProof.Good w ∧
+      result = .ok (.tuple #[.atom "ok", filter n k w])) ∨
+    ∃ (a d : Nat) (w : Bits), CountMinProof.Size a d ∧ BlocksProof.Good w ∧
+      result = .ok (.tuple #[.atom "ok", CountMinProof.sketch a d w])
 
 theorem safe_error (reason : String) :
     Safe (.ok (.tuple #[.atom "error", .atom reason])) := .inl ⟨reason, rfl⟩
@@ -53,27 +56,95 @@ theorem decode_safe (input : Term) : Safe («decode/1» input) := by
   · clauses
     · clauses
       · clauses
-        · exact safe_error _
+        · clauses
+          · exact safe_error _
+          · intro next rest
+            apply safe_extract rest
+            intro magic bits
+            split
+            · split
+              · exact safe_error _
+              · exact rest
+            · exact rest
         · intro next rest
           apply safe_extract rest
           intro magic bits
           split
-          · split
-            · exact safe_error _
+          · apply safe_extract rest
+            intro version bits
+            split
+            · by_cases one : (version : Int) = 1
+              · simpa [one] using rest
+              · simpa [one] using safe_error _
             · exact rest
           · exact rest
-      · intro next rest
+      · -- A Count-Min sketch.
+        intro next rest
         apply safe_extract rest
-        intro magic bits
+        intro magic b0
         split
-        · apply safe_extract rest
-          intro version bits
-          split
-          · by_cases one : (version : Int) = 1
-            · simpa [one] using rest
-            · simpa [one] using safe_error _
-          · exact rest
-        · exact rest
+        case h_2 => exact rest
+        apply safe_extract rest
+        intro version b1
+        split
+        case h_2 => exact rest
+        apply safe_extract rest
+        intro kind b2
+        split
+        case h_2 => exact rest
+        apply safe_extract rest
+        intro hash b3
+        split
+        case h_2 => exact rest
+        apply safe_extract rest
+        intro d b4
+        apply safe_extract rest
+        intro sum b5
+        split
+        case h_2 => exact rest
+        rename_i whole
+        have aligned : b5.length % 8 = 0 := by simpa [matchTail, ofBits, pack_bitSize] using whole
+        have bytes := BloomProof.bytes_size (bits := b5) (n := b5.length / 8) (by omega)
+        generalize size : b5.length / 8 = m at bytes
+        simp only [bytes, BlocksProof.ok_bind, Erlang.erlang.«*/2_integers»]
+        by_cases one : 1 ≤ d
+        case neg => simpa [show ¬ (1 : Int) ≤ d by omega] using rest
+        have nonzero : (112 * (d : Int)) ≠ 0 := by omega
+        have quotient := Erlang.erlang.«div/2_nonneg» (m : Int) (112 * d) (by omega) nonzero
+        have remainder := Erlang.erlang.«rem/2_nonneg» (m : Int) (112 * d) (by omega) nonzero
+        simp only [quotient, remainder]
+        by_cases many : d ≤ 32
+        case neg => simpa [show (1 : Int) ≤ d by omega, show ¬ (d : Int) ≤ 32 by omega] using rest
+        by_cases some : 112 ≤ m
+        case neg =>
+          simpa [show (1 : Int) ≤ d by omega, show (d : Int) ≤ 32 by omega,
+            show ¬ (112 : Int) ≤ m by omega] using rest
+        by_cases most : m ≤ 3758096384
+        case neg =>
+          simpa [show (1 : Int) ≤ d by omega, show (d : Int) ≤ 32 by omega,
+            show (112 : Int) ≤ m by omega, show ¬ (m : Int) ≤ 3758096384 by omega] using rest
+        by_cases rows : (m : Int) % (112 * d) = 0
+        case neg =>
+          simpa [show (1 : Int) ≤ d by omega, show (d : Int) ≤ 32 by omega,
+            show (112 : Int) ≤ m by omega, show (m : Int) ≤ 3758096384 by omega, rows] using rest
+        obtain ⟨a, length⟩ := CountMinProof.rows_split rows
+        obtain ⟨_, across, _⟩ := CountMinProof.split_rows one length
+        have shape : CountMinProof.Size a d := ⟨⟨by omega, by omega⟩, one, many⟩
+        obtain ⟨w, good, same⟩ := BlocksProof.bits_are_blocks (a * d) b5 (by omega)
+        have read := CountMinProof.from_bytes_returns shape good
+        rw [← same] at read
+        obtain ⟨found, summed, _⟩ := checksum_returns (CountMinProof.tag d) (ofBits b5)
+        by_cases equal : found = sum
+        case neg =>
+          have equal' : ¬ (found : Int) = sum := by omega
+          simpa [show (1 : Int) ≤ d by omega, show (d : Int) ≤ 32 by omega,
+            show (112 : Int) ≤ m by omega, show (m : Int) ≤ 3758096384 by omega, rows, summed,
+            equal', Term.isMember] using safe_error _
+        subst equal
+        refine .inr (.inr (.inr ⟨a, d, w, shape, good, ?_⟩))
+        simp [show (1 : Int) ≤ d by omega, show (d : Int) ≤ 32 by omega,
+          show (112 : Int) ≤ m by omega, show (m : Int) ≤ 3758096384 by omega, rows, across,
+          summed, read]
     · -- A Bloom filter.
       intro next rest
       apply safe_extract rest
@@ -128,7 +199,7 @@ theorem decode_safe (input : Term) : Safe («decode/1» input) := by
       obtain ⟨w, good, same⟩ := BlocksProof.bits_are_blocks (m / 112) b5 (by omega)
       have read := BloomProof.from_bytes_returns shape good
       rw [← same] at read
-      obtain ⟨found, summed, _⟩ := checksum_returns k (ofBits b5)
+      obtain ⟨found, summed, _⟩ := checksum_returns (.integer k) (ofBits b5)
       by_cases equal : found = sum
       case neg =>
         have equal' : ¬ (found : Int) = sum := by omega
@@ -136,7 +207,7 @@ theorem decode_safe (input : Term) : Safe («decode/1» input) := by
           show (112 : Int) ≤ m by omega, show (m : Int) ≤ 3758096384 by omega, blocks, summed,
           equal', Term.isMember] using safe_error _
       subst equal
-      refine .inr (.inr ⟨m / 112, k, w, shape, good, ?_⟩)
+      refine .inr (.inr (.inl ⟨m / 112, k, w, shape, good, ?_⟩))
       simp [show (1 : Int) ≤ k by omega, show (k : Int) ≤ 32 by omega,
         show (112 : Int) ≤ m by omega, show (m : Int) ≤ 3758096384 by omega, blocks, summed, read,
         -Int.natCast_ediv]
@@ -176,7 +247,7 @@ theorem decode_safe (input : Term) : Safe («decode/1» input) := by
       have length' : ¬ (bytes.length : Int) = 2 ^ n := by exact_mod_cast length
       simpa [show (4 : Int) ≤ n by omega, show (n : Int) ≤ 16 by omega, size, bsl_one, length']
         using rest
-    obtain ⟨found, summed, _⟩ := checksum_returns n (bin bytes)
+    obtain ⟨found, summed, _⟩ := checksum_returns (.integer n) (bin bytes)
     by_cases same : found = sum
     case neg =>
       have same' : ¬ (found : Int) = sum := by omega

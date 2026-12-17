@@ -42,7 +42,12 @@ Made while building, and open to change:
 | `cast` accepts sketch structs only, never bytes | Cast input comes from outside, so bytes would let a form submission forge a sketch |
 | Ecto is optional | The core stays free of dependencies |
 | Bloom filters are blocked: an item only touches one block of 896 bits | Twice as fast to add to, as one small tuple is copied. Costs 2% more bits at an error rate of 1%, 8% at 0.01%, which `new/2` adds |
-| Their blocks are tuples of 56-bit integers, in a tree of tuples | Measured in `bench/bloom_representations.exs`. OTP's `:array` was slower, cannot be compared for equality, and changes inside between releases |
+| Count-Min counters stop at their maximum | They could not wrap without undercounting. With 56 bits the maximum is 72 quadrillion, so it hardly matters |
+| Count-Min is not blocked: an item's counters can be anywhere in their rows | Blocks would save time, but the textbook guarantee relies on independent rows |
+| Its columns come from a generator seeded by both halves of the hash | Double hashing made all 4 rows of 16 collide 250 times too often. The generator did as well as a separate hash per row |
+| Its options are an error and a confidence, like Apache DataSketches | Nobody knows widths and depths by heart |
+| Its checksum covers the number of the sketch too | Its content looks like that of a Bloom filter, so one flipped bit turned one into the other. Do the same for any further sketch |
+| Bloom blocks and Count-Min rows are tuples of 56-bit integers, in a tree of tuples | Measured in `bench/bloom_representations.exs`. OTP's `:array` was slower, cannot be compared for equality, and changes inside between releases |
 | Bits within a block come from a small generator, not double hashing | Double hashing repeats itself within 896 bits: at a target of 0.0001% it was wrong 33 times too often |
 
 ## What exists
@@ -52,27 +57,40 @@ Made while building, and open to change:
 | `lib/probably/hash.ex` | Any term to a 58-bit integer |
 | `lib/probably/hll.ex` | HyperLogLog: `new`, `add`, `add_all`, `add_hash`, `merge`, `estimate`, `valid?`, plus `Collectable` and `Inspect` |
 | `lib/probably/bloom.ex` | Bloom filter: `new`, `sized`, `add`, `add_all`, `add_hash`, `member?`, `member_hash?`, `merge`, `valid?`, plus `Collectable` and `Inspect` |
-| `lib/probably/codec.ex` | Versioned binary format with a checksum, for both sketches |
-| `lib/probably/ecto.ex` | Ecto type for both sketches, and `merge/5` with a row lock and optional create-if-missing |
-| `test/laws/{hll,bloom,codec}_test.exs` | The 8, 13 and 6 laws and their proofs |
-| `test/laws/{hll,bloom}/lemmas/*.lean` | What sketches look like and when they are valid. Shared with the codec laws |
+| `lib/probably/count_min.ex` | Count-Min: `new`, `sized`, `add` with an amount, `add_all`, `add_hash`, `estimate`, `estimate_hash`, `merge`, `valid?`, plus `Collectable` and `Inspect` |
+| `lib/probably/blocks.ex` | Internal: the tree that Bloom filters and Count-Min sketches are stored in |
+| `lib/probably/codec.ex` | Versioned binary format with a checksum, for all sketches |
+| `lib/probably/ecto.ex` | Ecto type for all sketches, and `merge/5` with a row lock and optional create-if-missing |
+| `test/laws/{hll,bloom,count_min,codec}_test.exs` | The 10, 13, 15 and 8 laws and their proofs |
+| `test/laws/{hll,bloom,count_min}/lemmas/*.lean` | What sketches look like and when they are valid. Shared with the codec laws |
+| `test/laws/{blocks,items,pairs}/*/*.lean` | Lemmas that several groups use: about the tree, hashing and lists, and pairs of numbers |
 | `test/laws/*/postlude/*.lean` | The other lemmas of each group |
-| `bench/*.exs` | Timings of Bloom filters, and of the ways considered to hold their bits |
+| `test/support/law_helpers.ex` | Elixir functions that the laws of several sketches use |
+| `bench/*.exs` | Timings of Bloom filters and Count-Min, and of the ways considered to hold their bits |
 | `test/probably/*_test.exs` | Accuracy, format and PostgreSQL concurrency tests |
 
 ### Evidence so far
 
-- All 27 laws verify in under 15 seconds. Lean's own kernel and its two bundled independent
-  checkers accept them.
+- All 46 laws verify in under 20 seconds. Lean's own kernel and the five checkers bundled
+  with it accept them.
 - Eight deliberate bugs in HLL's merge, register update, rank, checksum and decoder were each
   rejected, and so were 14 in the Bloom filter, the decoder and the Ecto type. Of 13 more in the
   Ecto type, the laws rejected 3 and the tests the others, one of them after adding a test.
+  Of 23 planted for Count-Min and the newest HLL law, the laws rejected 20 and the tests the
+  other 3.
 - The fast tests and the database tests pass on Elixir 1.18.4, 1.19.4 and 1.20.5.
 - Bloom filters have the error rate they were made for, from 10% down to 0.0001%.
 - Timings of a Bloom filter for a million items at 1%, on an Apple M5 Pro, hashing included: 240 ns
   to add, 70 ns to look up, 1.3 ms to merge, 1.8 ms to encode, 7.5 ms to decode. It takes 1.5 MB in
   memory and 1.2 MB encoded.
-- 200 merges into one PostgreSQL row, 20 at a time, lose nothing, for either sketch. Without the
+- Timings of Count-Min with the defaults, for a million short strings on the same machine: 230 ns to
+  add, 80 ns to estimate, 0.1 ms to merge or encode, 0.2 ms to decode. It takes 120 KB in memory and
+  95 KB encoded.
+- On 100,000 items with skewed counts, 99% of Count-Min estimates were too high by at most
+  a quarter of what was allowed at an error of 1%, and a fifth at 0.1%. None went over.
+- Merging 100 new items into a Count-Min column takes 2 to 5 ms. PostgreSQL stores an empty sketch
+  in 10 KB and one of a million distinct items in 26 KB.
+- 200 merges into one PostgreSQL row, 20 at a time, lose nothing, for any sketch. Without the
   lock, the concurrency tests fail.
 - Merging 100 new items into a Bloom column takes 0.8 ms for a filter of 10,000 items, 2.8 ms for
   100,000 and 18 ms for a million, with PostgreSQL 18 on the same Apple M5 Pro. PostgreSQL does not
@@ -87,10 +105,15 @@ Made while building, and open to change:
 - [ ] The laws have only run on Elixir 1.20.5 with OTP 29.1.2. The database tests have run on
       PostgreSQL 18, and on 16 before Bloom filters were added.
 - [ ] No CI, no benchmarks of HLL, no published docs.
+- [ ] Merging a Count-Min sketch into a column twice counts it twice. `merge/5` cannot tell, so the
+      docs say to record which batches went in. A helper for that could be worth having.
+- [ ] Counters take 7 bytes however low they are, so sketches with few items are mostly zeros.
+      PostgreSQL compresses those, `Probably.Codec` does not.
 - [ ] A stored sketch cannot change size. The row keeps its old size until its column is emptied
       and filled again.
 - [ ] The laws cover `add/2` and `add_all/2`, not the `Collectable` path around them.
-- [ ] `Bloom.new/2` is tested only, as computing a size takes floats. The laws start at `sized/2`.
+- [ ] `new/2` of Bloom and Count-Min is tested only, as it computes a size with floats. Their laws
+      start at `sized/2`.
 - [ ] `estimate/1` is tested only. Its loops over floats have no termination proof.
 - [ ] `Probably.Ecto` is not supported inside embeds, because raw bytes are not valid JSON.
 - [ ] `Probably.Ecto.merge/5` is untested on MySQL, where `:conflict_target` cannot work.
@@ -101,8 +124,8 @@ Made while building, and open to change:
    random hashes. Test it statistically and never call it verified. The same goes for anything
    the database does. "Verified codec" is true; "verified persistence" is not.
 2. **Never change what a stored byte means.** Add a format version and keep decoding the old one.
-   The golden tests in `hll_test.exs` and `bloom_test.exs` guard this. ExDataSketch 0.10.1 changed its UltraLogLog
-   format, and older sketches had to be rebuilt.
+   The golden tests in `hll_test.exs`, `bloom_test.exs` and `count_min_test.exs` guard
+   this. ExDataSketch 0.10.1 changed its UltraLogLog format, and older sketches had to be rebuilt.
 3. **Never load, change and save a stored sketch.** Two processes doing it lose items. In a Bloom
    filter that means false negatives, the one thing it promises not to have.
 4. **Check that proofs can fail.** Break the code on purpose for each new structure.
@@ -112,13 +135,13 @@ Made while building, and open to change:
 ## The families
 
 Categories are defined by the question they answer. The fit column estimates how well Lynx suits
-each one. Only HLL and Bloom have been tried.
+each one. Only HLL, Bloom and Count-Min have been tried.
 
 | Family | Question | Algorithms | Fit for proofs |
 |---|---|---|---|
 | Membership | Have I seen X? | Bloom (done), counting Bloom, cuckoo, quotient, xor, binary fuse, ribbon | Good for Bloom, hard for cuckoo |
 | Cardinality | How many distinct items? | HLL (done), UltraLogLog, CPC, KMV, Theta | Strong |
-| Frequency and heavy hitters | How often, and what is in the top K? | Count-Min, Count Sketch, SpaceSaving, Misra-Gries, HeavyKeeper, Morris | Strong to best |
+| Frequency and heavy hitters | How often, and what is in the top K? | Count-Min (done), Count Sketch, SpaceSaving, Misra-Gries, HeavyKeeper, Morris | Strong to best |
 | Quantiles | What is the p99? | KLL, REQ, t-digest, DDSketch, GK | Poor for t-digest and DDSketch, which rely on floats |
 | Similarity | How alike are two things? | MinHash, SimHash, LSH | Strong |
 | Sampling | What is a fair subset? | Reservoir, weighted reservoir, VarOpt | Partial: size and membership, not uniformity |
@@ -150,19 +173,17 @@ The second sketch is the time to do this, not before.
 
 - [ ] Add a behaviour for what sketches share: merge, encode, decode, valid. One behaviour for
       every operation will not fit, since a static filter has no `add`, for example.
-- [x] `Probably.Codec` handles both sketches, with ordinary function clauses rather than
+- [x] `Probably.Codec` handles every sketch, with ordinary function clauses rather than
       `module.decode(...)`, because dynamic calls put the code at a harder level in Lynx.
 - [x] `Probably.Ecto` does too, since 2026-12-17. Options are specific to each sketch. A new one
       needs clauses for `init`, `fits?`, `misfit` and `merged`. Loading and dumping only compare the
       kind, so their lemmas in `EctoLemmas.lean` need a case each.
-- [ ] Move the Lean lemmas that mention no sketch into a shared directory. `hash_returns` and
-      `proper_list` are now written twice. `postlude` takes a list of directories, which is how the
-      codec laws use the lemmas of both sketches.
+- [x] The Lean lemmas that mention no sketch are shared, in directories of their own. A directory may
+      only mention functions that every group using it reaches, which is why there are several.
 
 ### 3. The rest of the first release
 
-- [ ] **Count-Min.** Never undercounts. Decide what happens when a counter is full, and state it
-      in the law.
+- [x] **Count-Min**, built on 2026-12-17. Never undercounts, until a counter is full at 2^56 - 1.
 - [ ] **MinHash.** Close to HLL: a minimum per slot instead of a maximum, so most of the `join`
       lemmas carry over in shape.
 - [ ] **SpaceSaving or Misra-Gries.** Deterministic, so the *entire* error bound could be proven.
@@ -210,6 +231,19 @@ LEAN_PATH=$PWD:../../../deps/lynx/Lean/.lake/build/lib/lean \
 Start every law with `proof: ~LEAN"sorry"`. Lynx rejects it, but writes out the translated code,
 which is what the proof has to be about.
 
+### Checking proofs with other kernels
+
+Each group of laws can be exported and checked without Lynx, in under a minute:
+
+```console
+LYNX_EXPORT=tmp/export mix test --only laws
+cd deps/lynx/Lean
+ELAN_TOOLCHAIN=$(cat ../../../lean-toolchain) lake check --paranoid --inadvisably-no-sandbox \
+  --from-export ../../../tmp/export/Probably.CountMinLawsTest/laws-CountMin.ndjson
+```
+
+The sandbox it would use otherwise needs Linux.
+
 ### How the HLL proofs are layered
 
 1. **Plain lists.** `join` is the byte-wise maximum. Prove it commutative, associative and
@@ -225,7 +259,18 @@ which is what the proof has to be about.
 - **Describe a structure as a function**, such as from a block and a word to its bits, and prove
   that the code builds the term of that function. Adding and merging became a bitwise "or" of two
   functions, and most Bloom laws then take a line or two.
-- **Say when an answer is yes, not only that it is yes.** See step 1 above.
+- **Say when an answer is yes, not only that it is yes.** See step 1 above. Ask of every sketch:
+  would the laws still hold if `add` did nothing? For HLL they did, until
+  `registers_hold_the_highest_rank`. Planting bugs does not show this, because it breaks the proof
+  of a law that is still true.
+- **Compare with a simple version in the test file.** It can be slow and naive, which makes it easy
+  to trust. Each sketch has one such law.
+- **Take preconditions apart with `andAlso_eq_true` before `cases` on a term.** Splitting a depth by
+  type left a case where the size formula ran on a float. Lean accepted that while
+  building, but only one of the six checkers did. Others ran out of fuel or never finished.
+  Run the checkers for each new structure (commands below).
+- **The laws do not cover damage.** They say that decoding is safe, not that it notices a change.
+  The test that flips every byte found that a Count-Min sketch could turn into a Bloom filter.
 - **Lynx translates only what a group's laws reach**, so a lemma can be shared between groups only
   if each of them reaches the functions it mentions.
 - **Rewrite binds with a lemma**, such as `ok_bind`, rather than unfolding `bind`. It saves the

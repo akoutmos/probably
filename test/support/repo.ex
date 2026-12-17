@@ -9,6 +9,7 @@ defmodule Probably.DailyStats do
     field :day, :date
     field :visitors, Probably.Ecto, sketch: Probably.HLL, precision: 12
     field :seen_events, Probably.Ecto, sketch: Probably.Bloom, items: 10_000
+    field :page_views, Probably.Ecto, sketch: Probably.CountMin, error: 0.005
     timestamps(type: :utc_datetime_usec)
   end
 end
@@ -27,13 +28,23 @@ defmodule Probably.CreateDailyStats do
   end
 end
 
-# A migration of its own, as test databases from before Bloom filters exist.
+# Migrations of their own, as there are test databases from before these sketches.
 defmodule Probably.AddSeenEvents do
   use Ecto.Migration
 
   def change do
     alter table(:daily_stats) do
       add :seen_events, :binary
+    end
+  end
+end
+
+defmodule Probably.AddPageViews do
+  use Ecto.Migration
+
+  def change do
+    alter table(:daily_stats) do
+      add :page_views, :binary
     end
   end
 end

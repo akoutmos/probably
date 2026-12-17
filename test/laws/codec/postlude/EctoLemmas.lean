@@ -11,12 +11,13 @@ open HLLProof (sk bin)
 open BlocksProof (Bits blockBits)
 open BloomProof (filter Size)
 
-/-! Columns of either sketch. Loading and dumping only look at which one the
+/-! Columns of any sketch. Loading and dumping only look at which one the
 options of the field name. -/
 
 abbrev options (kind : Term) : Term := .map [(.atom "sketch", kind)]
 abbrev hll : Term := .atom "Elixir.Probably.HLL"
 abbrev bloom : Term := .atom "Elixir.Probably.Bloom"
+abbrev countMin : Term := .atom "Elixir.Probably.CountMin"
 
 theorem dump_hll {p registers dumper encoded : Term}
     (encodes : «encode/1» (sk p registers) = .ok encoded) :
@@ -30,14 +31,23 @@ theorem dump_bloom {n k : Nat} {w : Bits} {dumper encoded : Term}
   unfold «dump/3»
   simp [Term.getMapKeys, encodes, Erlang.erlang.«and/2», Term.true]
 
+theorem dump_count_min {a d : Nat} {w : Bits} {dumper encoded : Term}
+    (encodes : «encode/1» (CountMinProof.sketch a d w) = .ok encoded) :
+    «dump/3» (CountMinProof.sketch a d w) dumper (options countMin) =
+      .ok (.tuple #[.atom "ok", encoded]) := by
+  unfold «dump/3»
+  simp [Term.getMapKeys, encodes, Erlang.erlang.«and/2», Term.true]
+
 /-- What loading a column of a given kind may return. -/
 def Loads (kind column : Term) (result : Except Exception Term) : Prop :=
   (column = .atom "nil" ∧ result = .ok (.tuple #[.atom "ok", .atom "nil"])) ∨
     result = .ok (.atom "error") ∨
     (∃ (n : Nat) (bytes : List UInt8), kind = hll ∧ HLLProof.Good n bytes ∧
       result = .ok (.tuple #[.atom "ok", sk (.integer n) (bin bytes)])) ∨
-    ∃ (n k : Nat) (w : Bits), kind = bloom ∧ Size n k ∧ BlocksProof.Good w ∧
-      result = .ok (.tuple #[.atom "ok", filter n k w])
+    (∃ (n k : Nat) (w : Bits), kind = bloom ∧ Size n k ∧ BlocksProof.Good w ∧
+      result = .ok (.tuple #[.atom "ok", filter n k w])) ∨
+    ∃ (a d : Nat) (w : Bits), kind = countMin ∧ CountMinProof.Size a d ∧ BlocksProof.Good w ∧
+      result = .ok (.tuple #[.atom "ok", CountMinProof.sketch a d w])
 
 theorem other_kind {name : String} {kind : Term} (other : ¬kind = .atom name) :
     Erlang.erlang.«=:=/2» (.atom name) kind = .ok Term.false := by
@@ -48,7 +58,8 @@ theorem load_safe (kind column : Term) {loader : Term} :
   by_cases none : column = .atom "nil"
   · subst none; exact .inl ⟨rfl, by simp [«load/3»]⟩
   · rcases decode_safe column with
-      ⟨reason, failed⟩ | ⟨n, bytes, good, decoded⟩ | ⟨n, k, w, size, good, decoded⟩
+      ⟨reason, failed⟩ | ⟨n, bytes, good, decoded⟩ | ⟨n, k, w, size, good, decoded⟩ |
+      ⟨a, d, w, size, good, decoded⟩
     · refine .inr (.inl ?_)
       unfold «load/3»
       split
@@ -68,7 +79,21 @@ theorem load_safe (kind column : Term) {loader : Term} :
         · simp [decoded, Term.getMapKeys, other_kind same, Erlang.erlang.«and/2», Term.true,
             Term.false]
     · by_cases same : kind = bloom
-      · refine .inr (.inr (.inr ⟨n, k, w, same, size, good, ?_⟩))
+      · refine .inr (.inr (.inr (.inl ⟨n, k, w, same, size, good, ?_⟩)))
+        subst same
+        unfold «load/3»
+        split
+        · rename_i eq; simp_all
+        · simp [decoded, Term.getMapKeys, Erlang.erlang.«and/2», Term.true]
+      · refine .inr (.inl ?_)
+        unfold «load/3»
+        split
+        · rename_i eq; simp_all
+        · simp [decoded, Term.getMapKeys, other_kind same, Erlang.erlang.«and/2», Term.true,
+            Term.false]
+
+    · by_cases same : kind = countMin
+      · refine .inr (.inr (.inr (.inr ⟨a, d, w, same, size, good, ?_⟩)))
         subst same
         unfold «load/3»
         split
@@ -97,6 +122,16 @@ theorem load_bloom {n k sum : Nat} {w : Bits} {loader : Term} (size : Size n k)
     «load/3» (ofBits (fields 2 k sum (blockBits w 0 n))) loader (options bloom) =
       .ok (.tuple #[.atom "ok", filter n k w]) := by
   have decoded := BloomProof.decode_fields size good bound summed
+  unfold «load/3»
+  unfold ofBits at decoded ⊢
+  simp [decoded, Term.getMapKeys, Erlang.erlang.«and/2», Term.true]
+
+theorem load_count_min {a d sum : Nat} {w : Bits} {loader : Term} (size : CountMinProof.Size a d)
+    (good : BlocksProof.Good w) (bound : sum < 2 ^ 32)
+    (summed : «checksum/2» (CountMinProof.tag d) (ofBits (blockBits w 0 (a * d))) = .ok (.integer sum)) :
+    «load/3» (ofBits (fields 3 d sum (blockBits w 0 (a * d)))) loader (options countMin) =
+      .ok (.tuple #[.atom "ok", CountMinProof.sketch a d w]) := by
+  have decoded := CountMinProof.decode_fields size good bound summed
   unfold «load/3»
   unfold ofBits at decoded ⊢
   simp [decoded, Term.getMapKeys, Erlang.erlang.«and/2», Term.true]

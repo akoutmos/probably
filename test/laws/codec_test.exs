@@ -2,13 +2,16 @@ defmodule Probably.CodecLawsTest do
   use ExUnit.Case, async: true
   use Lynx.Case
 
-  alias Probably.{Blocks, Bloom, Codec, HLL}
+  alias Probably.{Blocks, Bloom, Codec, CountMin, HLL}
 
   defp hll(p, registers), do: %HLL{precision: p, registers: registers}
   defp bloom(blocks, hashes, tree), do: %Bloom{blocks: blocks, hashes: hashes, tree: tree}
 
+  defp count_min(width, depth, tree), do: %CountMin{width: width, depth: depth, tree: tree}
+
   defp valid?(%HLL{} = hll), do: HLL.valid?(hll)
   defp valid?(%Bloom{} = bloom), do: Bloom.valid?(bloom)
+  defp valid?(%CountMin{} = sketch), do: CountMin.valid?(sketch)
   defp valid?(_), do: false
 
   defp decodes_safely?(term) do
@@ -33,7 +36,14 @@ defmodule Probably.CodecLawsTest do
   end
 
   laws "Codec" do
-    postlude ["blocks/lemmas", "blocks/bytes", "hll/lemmas", "bloom/lemmas", "codec/postlude"]
+    postlude [
+      "blocks/lemmas",
+      "blocks/bytes",
+      "hll/lemmas",
+      "bloom/lemmas",
+      "count_min/lemmas",
+      "codec/postlude"
+    ]
 
     termination_suffix &Blocks.valid_node?/3, ~LEAN"partial_fixpoint"
     termination_suffix &Blocks.valid_nodes?/3, ~LEAN"partial_fixpoint"
@@ -51,7 +61,7 @@ defmodule Probably.CodecLawsTest do
       unfold «hll_round_trips:requires/2» at requires
       simp only [hll_eq, BlocksProof.ok_bind] at requires
       obtain ⟨n, bytes, rfl, rfl, good⟩ := HLLProof.good_of_valid requires
-      obtain ⟨sum, summed, bound⟩ := CodecProof.checksum_returns n (HLLProof.bin bytes)
+      obtain ⟨sum, summed, bound⟩ := CodecProof.checksum_returns (Lynx.Term.integer n) (HLLProof.bin bytes)
       simp [«hll_round_trips:ensures/2», hll_eq, HLLProof.encode_returns summed,
         HLLProof.decode_fields good bound summed]
       """
@@ -65,21 +75,40 @@ defmodule Probably.CodecLawsTest do
       unfold «bloom_round_trips:requires/3» at requires
       simp only [bloom_eq, BlocksProof.ok_bind] at requires
       obtain ⟨n, k, w, rfl, rfl, rfl, size, good⟩ := BloomProof.good_of_valid requires
-      obtain ⟨sum, summed, bound⟩ := CodecProof.checksum_returns k
+      obtain ⟨sum, summed, bound⟩ := CodecProof.checksum_returns (Lynx.Term.integer k)
         (Lynx.Term.Bitstring.ofBits (BlocksProof.blockBits w 0 n))
       simp [«bloom_round_trips:ensures/3», bloom_eq, BloomProof.encode_returns size summed,
         BloomProof.decode_fields size good bound summed]
+      """
+
+    law count_min_round_trips(width, depth, tree),
+      requires: CountMin.valid?(count_min(width, depth, tree)),
+      ensures:
+        Codec.decode(Codec.encode(count_min(width, depth, tree))) ===
+          {:ok, count_min(width, depth, tree)},
+      proof: ~LEAN"""
+      unfold «count_min_round_trips:requires/3» at requires
+      simp only [count_min_eq, BlocksProof.ok_bind] at requires
+      obtain ⟨a, d, w, rfl, rfl, rfl, size, good⟩ := CountMinProof.good_of_valid requires
+      obtain ⟨sum, summed, bound⟩ := CodecProof.checksum_returns (CountMinProof.tag d)
+        (Lynx.Term.Bitstring.ofBits (BlocksProof.blockBits w 0 (a * d)))
+      simp [-Int.natCast_mul, «count_min_round_trips:ensures/3», count_min_eq,
+        CountMinProof.encode_returns size summed,
+        CountMinProof.decode_fields size good bound summed]
       """
 
     law decoding_never_raises(term),
       ensures: decodes_safely?(term),
       proof: ~LEAN"""
       rcases CodecProof.decode_safe term with
-        ⟨reason, failed⟩ | ⟨n, bytes, good, decoded⟩ | ⟨n, k, w, size, good, decoded⟩
+        ⟨reason, failed⟩ | ⟨n, bytes, good, decoded⟩ | ⟨n, k, w, size, good, decoded⟩ |
+          ⟨a, d, w, size, good, decoded⟩
       · simp [«decoding_never_raises:ensures/1», «decodes_safely?/1», failed]
       · simp [«decoding_never_raises:ensures/1», «decodes_safely?/1», decoded, valid_hll good]
       · simp [«decoding_never_raises:ensures/1», «decodes_safely?/1», decoded,
           valid_bloom size good]
+      · simp [«decoding_never_raises:ensures/1», «decodes_safely?/1», decoded,
+          valid_count_min size good]
       """
 
     law ecto_hll_round_trips(p, registers),
@@ -89,7 +118,7 @@ defmodule Probably.CodecLawsTest do
       unfold «ecto_hll_round_trips:requires/2» at requires
       simp only [hll_eq, BlocksProof.ok_bind] at requires
       obtain ⟨n, bytes, rfl, rfl, good⟩ := HLLProof.good_of_valid requires
-      obtain ⟨sum, summed, bound⟩ := CodecProof.checksum_returns n (HLLProof.bin bytes)
+      obtain ⟨sum, summed, bound⟩ := CodecProof.checksum_returns (Lynx.Term.integer n) (HLLProof.bin bytes)
       simp [«ecto_hll_round_trips:ensures/2», «loads_what_it_dumped?/2», hll_eq,
         EctoProof.dump_hll (HLLProof.encode_returns summed),
         EctoProof.load_hll good bound summed]
@@ -102,11 +131,25 @@ defmodule Probably.CodecLawsTest do
       unfold «ecto_bloom_round_trips:requires/3» at requires
       simp only [bloom_eq, BlocksProof.ok_bind] at requires
       obtain ⟨n, k, w, rfl, rfl, rfl, size, good⟩ := BloomProof.good_of_valid requires
-      obtain ⟨sum, summed, bound⟩ := CodecProof.checksum_returns k
+      obtain ⟨sum, summed, bound⟩ := CodecProof.checksum_returns (Lynx.Term.integer k)
         (Lynx.Term.Bitstring.ofBits (BlocksProof.blockBits w 0 n))
       simp [«ecto_bloom_round_trips:ensures/3», «loads_what_it_dumped?/2», bloom_eq,
         EctoProof.dump_bloom (BloomProof.encode_returns size summed),
         EctoProof.load_bloom size good bound summed]
+      """
+
+    law ecto_count_min_round_trips(width, depth, tree),
+      requires: CountMin.valid?(count_min(width, depth, tree)),
+      ensures: loads_what_it_dumped?(CountMin, count_min(width, depth, tree)),
+      proof: ~LEAN"""
+      unfold «ecto_count_min_round_trips:requires/3» at requires
+      simp only [count_min_eq, BlocksProof.ok_bind] at requires
+      obtain ⟨a, d, w, rfl, rfl, rfl, size, good⟩ := CountMinProof.good_of_valid requires
+      obtain ⟨sum, summed, bound⟩ := CodecProof.checksum_returns (CountMinProof.tag d)
+        (Lynx.Term.Bitstring.ofBits (BlocksProof.blockBits w 0 (a * d)))
+      simp [-Int.natCast_mul, «ecto_count_min_round_trips:ensures/3», «loads_what_it_dumped?/2», count_min_eq,
+        EctoProof.dump_count_min (CountMinProof.encode_returns size summed),
+        EctoProof.load_count_min size good bound summed]
       """
 
     # Whatever the column holds, and whichever sketch it is meant for.

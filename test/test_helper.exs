@@ -9,6 +9,7 @@ case System.fetch_env("DATABASE_URL") do
     {:ok, _} = TestRepo.start_link()
     Ecto.Migrator.up(TestRepo, 1, Probably.CreateDailyStats, log: false)
     Ecto.Migrator.up(TestRepo, 2, Probably.AddSeenEvents, log: false)
+    Ecto.Migrator.up(TestRepo, 3, Probably.AddPageViews, log: false)
     ExUnit.start()
 
   :error ->

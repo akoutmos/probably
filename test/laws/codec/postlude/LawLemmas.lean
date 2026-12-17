@@ -16,6 +16,10 @@ theorem bloom_eq (blocks hashes t : Term) : «bloom/3» blocks hashes t =
     .ok (.map [(.atom "__struct__", .atom "Elixir.Probably.Bloom"), (.atom "blocks", blocks),
       (.atom "hashes", hashes), (.atom "tree", t)]) := rfl
 
+theorem count_min_eq (width depth t : Term) : «count_min/3» width depth t =
+    .ok (.map [(.atom "__struct__", .atom "Elixir.Probably.CountMin"), (.atom "width", width),
+      (.atom "depth", depth), (.atom "tree", t)]) := rfl
+
 theorem valid_hll {n : Nat} {bytes : List UInt8} (good : HLLProof.Good n bytes) :
     «valid?/1» (sk (.integer n) (bin bytes)) = .ok Term.true := by
   unfold «valid?/1»
@@ -26,14 +30,22 @@ theorem valid_bloom {n k : Nat} {w : BlocksProof.Bits} (size : BloomProof.Size n
   unfold «valid?/1»
   simp [Term.getMapKeys, BloomProof.valid_of_good size good]
 
+theorem valid_count_min {a d : Nat} {w : BlocksProof.Bits} (size : CountMinProof.Size a d)
+    (good : BlocksProof.Good w) :
+    «valid?/1» (CountMinProof.sketch a d w) = .ok Term.true := by
+  unfold «valid?/1»
+  simp [Term.getMapKeys, CountMinProof.valid_of_good size good]
+
 theorem loads_safely (kind column : Term) :
     «loads_safely?/2» kind column = .ok Term.true := by
   unfold «loads_safely?/2»
   rcases EctoProof.load_safe kind column (loader := .atom "nil") with
-    ⟨rfl, loaded⟩ | loaded | ⟨n, bytes, rfl, good, loaded⟩ | ⟨n, k, w, rfl, size, good, loaded⟩
+    ⟨rfl, loaded⟩ | loaded | ⟨n, bytes, rfl, good, loaded⟩ | ⟨n, k, w, rfl, size, good, loaded⟩ |
+    ⟨a, d, w, rfl, size, good, loaded⟩
   · simp [loaded]
   · simp [loaded, Term.true]
   · simp [loaded, Term.getMapKeys, Erlang.erlang.«and/2», Term.true, valid_hll good]
   · simp [loaded, Term.getMapKeys, Erlang.erlang.«and/2», Term.true, valid_bloom size good]
+  · simp [loaded, Term.getMapKeys, Erlang.erlang.«and/2», Term.true, valid_count_min size good]
 
 end Elixir.Probably.CodecLawsTest

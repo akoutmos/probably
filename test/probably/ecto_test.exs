@@ -2,7 +2,7 @@ defmodule Probably.EctoTest do
   use ExUnit.Case, async: true
 
   alias Ecto.Changeset
-  alias Probably.{Bloom, Codec, DailyStats, HLL}
+  alias Probably.{Bloom, Codec, CountMin, DailyStats, HLL}
 
   defp init(opts), do: Probably.Ecto.init(opts)
 
@@ -21,30 +21,41 @@ defmodule Probably.EctoTest do
     test "are checked when the schema compiles" do
       for {message, opts} <- [
             {~r/requires the :sketch option/, []},
-            {~r/to be Probably.HLL or Probably.Bloom/, [sketch: Map]},
+            {~r/to be Probably.HLL, Probably.Bloom or Probably.CountMin/, [sketch: Map]},
             {~r/:precision in 4..16/, [sketch: HLL, precision: 30]},
             {~r/:items to be the number of items/, [sketch: Bloom]},
             {~r/:items to be the number of items/, [sketch: Bloom, items: 0]},
             {~r/:error_rate between/, [sketch: Bloom, items: 10, error_rate: 1]},
             {~r/:error_rate between/, [sketch: Bloom, items: 10, error_rate: "0.1"]},
+            {~r/:error between/, [sketch: CountMin, error: 1]},
+            {~r/:error between/, [sketch: CountMin, error: nil]},
+            {~r/:confidence between/, [sketch: CountMin, confidence: 1]},
             {~r/is too large/, [sketch: Bloom, items: 10 ** 12]}
           ] do
         assert_raise ArgumentError, message, fn -> init(opts) end
       end
     end
 
-    test "default to those of new/0 and new/2" do
+    test "default to those of new" do
       assert init(sketch: HLL).precision == HLL.new().precision
 
       %Bloom{blocks: blocks, hashes: hashes} = Bloom.new(1_000)
       assert %{blocks: ^blocks, hashes: ^hashes} = init(sketch: Bloom, items: 1_000)
+
+      %CountMin{width: width, depth: depth} = CountMin.new()
+      assert %{width: ^width, depth: ^depth} = init(sketch: CountMin)
     end
 
-    test "size Bloom filters as new/2 does" do
+    test "give the sizes that new/2 does" do
       %Bloom{blocks: blocks, hashes: hashes} = Bloom.new(1_000, 0.001)
 
       assert %{blocks: ^blocks, hashes: ^hashes} =
                init(sketch: Bloom, items: 1_000, error_rate: 0.001)
+
+      %CountMin{width: width, depth: depth} = CountMin.new(0.1, 0.9)
+
+      assert %{width: ^width, depth: ^depth} =
+               init(sketch: CountMin, error: 0.1, confidence: 0.9)
     end
   end
 
@@ -52,7 +63,8 @@ defmodule Probably.EctoTest do
     test "accepts sketches of the field's size" do
       for {field, sketch} <- [
             visitors: HLL.add(HLL.new(12), 1),
-            seen_events: Bloom.add(Bloom.new(10_000), 1)
+            seen_events: Bloom.add(Bloom.new(10_000), 1),
+            page_views: CountMin.add(CountMin.new(0.005), 1)
           ] do
         assert %{valid?: true, changes: changes} = cast(field, sketch)
         assert changes == %{field => sketch}
@@ -68,42 +80,52 @@ defmodule Probably.EctoTest do
         assert errors(cast(:seen_events, filter)) ==
                  %{seen_events: ["must be made for 10000 items at an error rate of 0.01"]}
       end
+
+      %CountMin{width: width, depth: depth} = CountMin.new(0.005)
+
+      for sketch <- [CountMin.sized(width + 1, depth), CountMin.sized(width, depth + 1)] do
+        assert errors(cast(:page_views, sketch)) ==
+                 %{page_views: ["must be made for an error of 0.005 with a confidence of 0.99"]}
+      end
     end
 
     test "rejects bytes, malformed sketches, other sketches and other terms" do
-      filter = Bloom.new(10_000)
+      hll = HLL.new(12)
+      bloom = Bloom.new(10_000)
+      count_min = CountMin.new(0.005)
 
-      for value <- [Codec.encode(HLL.new(12)), %HLL{precision: 12, registers: "short"}] do
-        refute cast(:visitors, value).valid?
-      end
-
-      for value <- [Codec.encode(filter), %{filter | tree: {}}] do
-        refute cast(:seen_events, value).valid?
-      end
-
-      refute cast(:visitors, filter).valid?
-      refute cast(:seen_events, HLL.new(12)).valid?
-
-      for field <- [:visitors, :seen_events], value <- ["text", 1, %{}, ~D[2026-12-16]] do
+      for {field, values} <- [
+            visitors: [Codec.encode(hll), %{hll | registers: "short"}, bloom, count_min],
+            seen_events: [Codec.encode(bloom), %{bloom | tree: {}}, hll, count_min],
+            page_views: [Codec.encode(count_min), %{count_min | tree: {}}, hll, bloom]
+          ],
+          value <- values ++ ["text", 1, %{}, ~D[2026-12-16]] do
         refute cast(field, value).valid?
       end
     end
   end
 
   test "columns hold one kind of sketch" do
-    hll = init(sketch: HLL)
-    bloom = init(sketch: Bloom, items: 10)
+    columns = [
+      {HLL.new(), init(sketch: HLL)},
+      {Bloom.new(10), init(sketch: Bloom, items: 10)},
+      {CountMin.new(), init(sketch: CountMin)}
+    ]
 
-    assert Probably.Ecto.dump(Bloom.new(10), nil, hll) == :error
-    assert Probably.Ecto.dump(HLL.new(), nil, bloom) == :error
-    assert Probably.Ecto.load(Codec.encode(Bloom.new(10)), nil, hll) == :error
-    assert Probably.Ecto.load(Codec.encode(HLL.new()), nil, bloom) == :error
+    for {sketch, params} <- columns, {other, _} <- columns, sketch != other do
+      assert {:ok, column} = Probably.Ecto.dump(sketch, nil, params)
+      assert {:ok, ^sketch} = Probably.Ecto.load(column, nil, params)
+
+      assert Probably.Ecto.dump(other, nil, params) == :error
+      assert Probably.Ecto.load(Codec.encode(other), nil, params) == :error
+    end
   end
 
   test "sketches of another size still load and save" do
     for {sketch, params} <- [
           {HLL.new(10), init(sketch: HLL)},
-          {Bloom.new(10_000), init(sketch: Bloom, items: 10)}
+          {Bloom.new(10_000), init(sketch: Bloom, items: 10)},
+          {CountMin.new(0.1), init(sketch: CountMin)}
         ] do
       assert {:ok, column} = Probably.Ecto.dump(sketch, nil, params)
       assert Probably.Ecto.load(column, nil, params) == {:ok, sketch}
@@ -116,7 +138,12 @@ defmodule Probably.EctoStorageTest do
     async: false,
     parameterize: [
       %{field: :visitors, empty: Probably.HLL.new(12), other: Probably.HLL.new(14)},
-      %{field: :seen_events, empty: Probably.Bloom.new(10_000), other: Probably.Bloom.new(10)}
+      %{field: :seen_events, empty: Probably.Bloom.new(10_000), other: Probably.Bloom.new(10)},
+      %{
+        field: :page_views,
+        empty: Probably.CountMin.new(0.005),
+        other: Probably.CountMin.new(0.1)
+      }
     ]
 
   alias Ecto.Changeset
@@ -138,11 +165,12 @@ defmodule Probably.EctoStorageTest do
     }
   end
 
-  test "round trips, with nil for nil", %{sketch: sketch, insert: insert, stored: stored} do
+  test "round trips, with nil for nil", context do
+    %{field: field, sketch: sketch, insert: insert, stored: stored} = context
     row = insert.(sketch.(1..1000))
     assert stored.(row) === sketch.(1..1000)
 
-    row |> Changeset.change([{:visitors, nil}, {:seen_events, nil}]) |> TestRepo.update!()
+    row |> Changeset.change([{field, nil}]) |> TestRepo.update!()
     assert stored.(row) == nil
   end
 
@@ -160,8 +188,9 @@ defmodule Probably.EctoStorageTest do
     %{field: field, sketch: sketch, insert: insert, stored: stored, merge: merge} = context
     row = insert.(sketch.(1..1000))
     assert {:ok, %{^field => merged}} = merge.(row, sketch.(500..2000))
-    assert merged === sketch.(1..2000)
-    assert stored.(row) === sketch.(1..2000)
+    # Both lots, since a Count-Min sketch counts those in both twice.
+    assert merged === sketch.(Enum.concat(1..1000, 500..2000))
+    assert stored.(row) === merged
   end
 
   test "merge fills a column that was nil", context do
@@ -172,11 +201,13 @@ defmodule Probably.EctoStorageTest do
   end
 
   test "merge writes nothing when there is nothing new", context do
-    %{sketch: sketch, insert: insert, merge: merge} = context
+    %{field: field, sketch: sketch, insert: insert, merge: merge} = context
     row = insert.(sketch.(1..1000))
+    # Counting items again is something new.
+    nothing_new = if field == :page_views, do: [], else: 1..500
     version = fn -> TestRepo.query!("SELECT xmin, ctid FROM daily_stats").rows end
     before = version.()
-    assert {:ok, same} = merge.(row, sketch.(1..500))
+    assert {:ok, same} = merge.(row, sketch.(nothing_new))
     assert version.() == before
     assert same.updated_at == row.updated_at
   end

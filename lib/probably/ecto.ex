@@ -8,6 +8,7 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
           add :day, :date, null: false
           add :visitors, :binary
           add :seen_events, :binary
+          add :page_views, :binary
         end
 
         create unique_index(:daily_stats, [:day])
@@ -17,6 +18,7 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
           field :day, :date
           field :visitors, Probably.Ecto, sketch: Probably.HLL, precision: 14
           field :seen_events, Probably.Ecto, sketch: Probably.Bloom, items: 100_000
+          field :page_views, Probably.Ecto, sketch: Probably.CountMin, error: 0.001
         end
 
     ## Updating a stored sketch
@@ -36,9 +38,15 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
     Merge in batches rather than once per item, because every change rewrites
     the whole column.
 
+    Merging the same sketch again changes nothing, except for `Probably.CountMin`,
+    which then counts its items twice. Before you retry a merge of those, make
+    sure that it did not go through. One way is to record the batch in the same
+    transaction.
+
     ## Options
 
-      * `:sketch` (required) - the sketch module, `Probably.HLL` or `Probably.Bloom`
+      * `:sketch` (required) - the sketch module, `Probably.HLL`, `Probably.Bloom` or
+        `Probably.CountMin`
 
     For `Probably.HLL`:
 
@@ -50,26 +58,36 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
       * `:items` (required) - how many items to expect in one row, in total
       * `:error_rate` - the error rate to have with that many. Defaults to 0.01
 
+    For `Probably.CountMin`, likewise the arguments of `Probably.CountMin.new/2`:
+
+      * `:error` - how much too high an estimate may be, as a fraction of the sum
+        of all counts. Defaults to 0.001
+      * `:confidence` - the probability that it is not more. Defaults to 0.99
+
     Changing these later does not make stored sketches unreadable. They load with
     the size they were saved with, but no longer merge with new ones, which
     `merge/5` reports as `{:error, :incompatible}`. A sketch cannot be resized, so
     such a row keeps its size until you set the column to `nil` and fill it again.
 
-    ## Size of Bloom filters
+    ## Size
 
-    Unlike a HyperLogLog sketch, a filter grows with the number of items it is
-    for, and has its full size from the start: about 1.2 bytes per expected item
-    at an error rate of 1%. That is 120 KB for 100,000 items and 1.2 MB for a
-    million, all read and written again by every merge that adds something. Prefer
-    a row per day or per customer to one large filter, and select only the columns
-    you need when listing rows.
+    Sketches have their full size from the start, and every merge that adds
+    something reads and writes all of it. Select only the columns you need when
+    listing rows. With the default options, rows take:
+
+      * `Probably.HLL`: 16 KB
+      * `Probably.Bloom`: 1.2 bytes per expected item, so 1.2 MB for a million.
+        Prefer a row per day or per customer to one large filter
+      * `Probably.CountMin`: 95 KB
+
+    PostgreSQL compresses sketches that are far from full.
     """
 
     use Ecto.ParameterizedType
 
     import Ecto.Query, only: [from: 2, where: 3]
 
-    alias Probably.{Bloom, Codec, HLL}
+    alias Probably.{Bloom, Codec, CountMin, HLL}
 
     @impl true
     def init(opts) do
@@ -80,9 +98,13 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
         {:ok, Bloom} ->
           init_bloom(Keyword.get(opts, :items), Keyword.get(opts, :error_rate, 0.01))
 
+        {:ok, CountMin} ->
+          init_count_min(Keyword.get(opts, :error, 0.001), Keyword.get(opts, :confidence, 0.99))
+
         {:ok, other} ->
           raise ArgumentError,
-                "expected :sketch to be Probably.HLL or Probably.Bloom, got: #{inspect(other)}"
+                "expected :sketch to be Probably.HLL, Probably.Bloom or Probably.CountMin, " <>
+                  "got: #{inspect(other)}"
 
         :error ->
           raise ArgumentError, "Probably.Ecto requires the :sketch option"
@@ -111,6 +133,22 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
       %{sketch: Bloom, items: items, error_rate: error_rate, blocks: blocks, hashes: hashes}
     end
 
+    defp init_count_min(error, _confidence)
+         when not is_number(error) or error < 1.0e-6 or error > 0.5 do
+      raise ArgumentError, "expected :error between 0.000001 and 0.5, got: #{inspect(error)}"
+    end
+
+    defp init_count_min(_error, confidence)
+         when not is_number(confidence) or confidence < 0.5 or confidence > 0.999999 do
+      raise ArgumentError,
+            "expected :confidence between 0.5 and 0.999999, got: #{inspect(confidence)}"
+    end
+
+    defp init_count_min(error, confidence) do
+      %CountMin{width: width, depth: depth} = CountMin.new(error, confidence)
+      %{sketch: CountMin, error: error, confidence: confidence, width: width, depth: depth}
+    end
+
     @impl true
     def type(_params), do: :binary
 
@@ -132,6 +170,7 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
     # Whether a sketch has the size the options of the field ask for.
     defp fits?(%HLL{precision: precision}, %{precision: precision}), do: true
     defp fits?(%Bloom{blocks: b, hashes: h}, %{blocks: b, hashes: h}), do: true
+    defp fits?(%CountMin{width: w, depth: d}, %{width: w, depth: d}), do: true
     defp fits?(_sketch, _params), do: false
 
     defp misfit(%{sketch: HLL, precision: precision}),
@@ -142,6 +181,14 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
         message: "must be made for %{items} items at an error rate of %{error_rate}",
         items: items,
         error_rate: error_rate
+      ]
+    end
+
+    defp misfit(%{sketch: CountMin, error: error, confidence: confidence}) do
+      [
+        message: "must be made for an error of %{error} with a confidence of %{confidence}",
+        error: error,
+        confidence: confidence
       ]
     end
 
@@ -255,6 +302,9 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
 
     defp merged(%Bloom{blocks: b, hashes: h} = stored, %Bloom{blocks: b, hashes: h} = sketch, _),
       do: {:ok, Bloom.merge(stored, sketch)}
+
+    defp merged(%CountMin{width: w, depth: d} = a, %CountMin{width: w, depth: d} = b, _params),
+      do: {:ok, CountMin.merge(a, b)}
 
     defp merged(_stored, _sketch, _params), do: :error
 
