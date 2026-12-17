@@ -34,10 +34,13 @@ Made while building, and open to change:
 | Working name `Probably` | Calls read well: `Probably.member?(filter, x)`. Not confirmed, see open questions |
 | Sketch cores take integer hashes; hashing happens once, in `Probably.Hash` | Lynx laws cannot range over arbitrary functions. This way the core does not depend on the hash |
 | 58-bit hash from two `:erlang.phash2` calls | One call gives at most 32 bits. 58 bits stays a small integer on the BEAM, and Lynx models `phash2` exactly |
+| Atoms are hashed by their name | `phash2` returns the hash of a bare atom unmixed. With atoms of four letters a Bloom filter for 1% was wrong for 10%, and MinHash found a similarity of 0.08 instead of 0.5 |
 | Keep floats out of anything a law must cover | Lynx has no `:math.log`, and models `:math.pow` only in special cases. It does model `sqrt`, `floor` and `ceil` |
 | HLL uses Ertl's improved estimator | No bias tables, no `log`, no switch between small and large counts |
 | HLL registers are one byte each, in a binary | Constant-time reads, cheap merges and simple proofs. Costs 16 KB at precision 14 instead of 12 KB |
 | `Ecto.ParameterizedType` rather than `Ecto.Type` | Precision differs per field |
+| Every sketch has an Ecto type of its own, such as `Probably.HLL.Ecto`. Decided by the owner on 2026-12-17 | With one type and a `:sketch` option, the other options depended on that one, and those of the wrong sketch were ignored |
+| PostgreSQL is the only supported database | It is the only one the tests run on |
 | An empty column only takes a sketch of the size its options ask for | The first sketch decides which ones merge later. A wrong one used to be stored, and then refused every right one |
 | Bloom columns are sized by `:items` and `:error_rate`, like `new/2` | Nobody knows block counts by heart. It makes the sizes `new/2` gives part of the storage format, so a test pins them |
 | `cast` accepts sketch structs only, never bytes | Cast input comes from outside, so bytes would let a form submission forge a sketch |
@@ -47,7 +50,7 @@ Made while building, and open to change:
 | Count-Min is not blocked: an item's counters can be anywhere in their rows | Blocks would save time, but the textbook guarantee relies on independent rows |
 | Its columns come from a generator seeded by both halves of the hash | Double hashing made all 4 rows of 16 collide 250 times too often. The generator did as well as a separate hash per row |
 | Its options are an error and a confidence, like Apache DataSketches | Nobody knows widths and depths by heart |
-| Its checksum covers the number of the sketch too | Its content looks like that of a Bloom filter, so one flipped bit turned one into the other. Do the same for any further sketch |
+| The checksum covers the number of the sketch too | Contents of Count-Min look like those of a Bloom filter, so one flipped bit turned one into the other |
 | MinHash gives every item to one slot, not to all of them | "One permutation hashing". Just as accurate, better for small sets, and adding does not slow down with the number of slots. Slots that are empty in both sketches do not count, which keeps it free of bias |
 | MinHash keeps the highest hash of a slot, not the lowest | It works the same mirrored, and leaves zero for an empty slot, as everywhere else in `Probably.Blocks` |
 | Misra-Gries items are strings and 64-bit integers only | It stores the items themselves. Reading back arbitrary terms would let a stored value create atoms, and could not be proven safe. It can be relaxed later |
@@ -68,13 +71,15 @@ Made while building, and open to change:
 | `lib/probably/misra_gries.ex` | Misra-Gries: `new`, `add` with an amount, `add_all`, `top`, `estimate`, `error`, `total`, `merge`, `valid?`, plus `Collectable` and `Inspect` |
 | `lib/probably/blocks.ex` | Internal: the tree that Bloom filters, Count-Min and MinHash keep their contents in |
 | `lib/probably/codec.ex` | Versioned binary format with a checksum, for all sketches |
-| `lib/probably/ecto.ex` | Ecto type for all sketches, and `merge/5` with a row lock and optional create-if-missing |
+| `lib/probably/ecto.ex` | `merge/5` with a row lock and optional create-if-missing |
+| `lib/probably/*/ecto.ex` | The Ecto type of each sketch: its options, and whether a sketch has the size they ask for |
+| `lib/probably/ecto/type.ex` | Internal: what those types have in common |
 | `test/laws/{hll,bloom,count_min,min_hash,misra_gries,codec}_test.exs` | The 10, 13, 15, 15, 16 and 12 laws and their proofs |
 | `test/laws/{hll,bloom,count_min,min_hash,misra_gries}/lemmas/*.lean` | What sketches look like and when they are valid. Shared with the codec laws |
 | `test/laws/{blocks,items,pairs}/*/*.lean` | Lemmas that several groups use: about the tree, hashing and lists, and pairs of numbers |
 | `test/laws/*/postlude/*.lean` | The other lemmas of each group |
 | `test/support/law_helpers.ex` | Elixir functions that the laws of several sketches use |
-| `bench/*.exs` | Timings of every sketch but HLL, and of the ways considered to hold their contents |
+| `bench/*.exs` | Timings of every sketch, and of the ways considered to hold their contents |
 | `test/probably/*_test.exs` | Accuracy, format and PostgreSQL concurrency tests |
 
 ### Evidence so far
@@ -87,6 +92,8 @@ Made while building, and open to change:
   Of 23 planted for Count-Min and the newest HLL law, the laws rejected 20 and the tests the
   other 3. Of 20 planted for MinHash, the laws rejected 17 and the tests the other 3.
   Of 23 planted for Misra-Gries, the laws rejected 20 and the tests the other 3.
+  Of 25 planted when atoms, checksums and the Ecto types changed, the laws rejected 7 and the tests
+  the other 18, most of them in options and in `merge/5`, which the laws do not cover.
 - The fast tests and the database tests pass on Elixir 1.18.4, 1.19.4 and 1.20.5.
 - Bloom filters have the error rate they were made for, from 10% down to 0.0001%.
 - Timings of a Bloom filter for a million items at 1%, on an Apple M5 Pro, hashing included: 240 ns
@@ -116,8 +123,11 @@ Made while building, and open to change:
 - Merging 100 new items into a Bloom column takes 0.8 ms for a filter of 10,000 items, 2.8 ms for
   100,000 and 18 ms for a million, with PostgreSQL 18 on the same Apple M5 Pro. PostgreSQL does not
   compress a half-full filter. It stores one that is 1% full in an eighth of the space.
-- Rough timings at precision 14, on a two-core cloud machine: merge 0.4 ms, estimate 0.7 ms,
-  encode 0.01 ms, decode 0.04 ms, and under 1 µs per item added in batches of 1,000 or more.
+- Timings of HLL with the default precision of 14, on the same machine: 380 ns per item to add the
+  first 1,000, 160 ns for 100,000 and 70 ns for a million, as registers are raised less and less
+  often. 0.3 ms to estimate, 0.2 ms to merge, 7 µs to encode, 23 µs to decode.
+- The typical error of HLL was 2.2 to 3.2% at precision 10, 1.2 to 1.6% at 12 and 0.5 to 0.8% at 14,
+  for 100 to 100,000 items. That is within the 3.3%, 1.6% and 0.8% that theory promises.
 - A precision-14 sketch is 16,396 bytes. PostgreSQL compressed it to 0.5 KB for 100 items and
   9.6 KB for a million.
 
@@ -125,7 +135,9 @@ Made while building, and open to change:
 
 - [ ] The laws have only run on Elixir 1.20.5 with OTP 29.1.2. The database tests have run on
       PostgreSQL 18, and on 16 before Bloom filters were added.
-- [ ] No benchmarks of HLL, no published docs.
+- [ ] No published docs.
+- [ ] An atom inside another term, such as `{:event, :login}`, is still hashed from 28 bits that are not
+      very random: 30 of 20,000 short English words shared a hash. It is documented in `Probably.Hash`.
 - [ ] CI has not run on GitHub yet. Its steps were run one by one on macOS.
 - [ ] Merging a Count-Min or Misra-Gries sketch into a column twice counts it twice. `merge/5` cannot tell, so the
       docs say to record which batches went in. A helper for that could be worth having.
@@ -137,8 +149,7 @@ Made while building, and open to change:
 - [ ] `new/2` of Bloom and Count-Min is tested only, as it computes a size with floats. Their laws
       start at `sized/2`.
 - [ ] `estimate/1` is tested only. Its loops over floats have no termination proof.
-- [ ] `Probably.Ecto` is not supported inside embeds, because raw bytes are not valid JSON.
-- [ ] `Probably.Ecto.merge/5` is untested on MySQL, where `:conflict_target` cannot work.
+- [ ] The Ecto types are not supported inside embeds, because raw bytes are not valid JSON.
 
 ## Rules worth keeping
 
@@ -182,7 +193,10 @@ are out of scope: their answers are exact, and only their running time is random
 - [ ] Settle the name. `probably` was free on Hex on 2026-12-16.
 - [x] Add CI: `.github/workflows/main.yml`, written on 2026-12-17. It runs the tests with PostgreSQL
       on Elixir 1.18, 1.19 and 1.20, the laws on the versions in `.tool-versions`, and checks
-      formatting and warnings, also without Ecto.
+      formatting and warnings, also without Ecto. Credo, Doctor and Dialyzer followed the same day.
+- [x] Prepare the Hex package: metadata, docs, `CHANGELOG.md` and `VERSION`, on 2026-12-17.
+- [ ] Publish 0.1.0: put a date in `CHANGELOG.md`, tag the commit `0.1.0` and run `mix hex.publish`.
+- [ ] Use it in an app for a while before calling it 1.0.0, which promises a stable API and format.
 
 ### 1. Bloom filter: done
 
@@ -198,9 +212,9 @@ The second sketch is the time to do this, not before.
       every operation will not fit, since a static filter has no `add`, for example.
 - [x] `Probably.Codec` handles every sketch, with ordinary function clauses rather than
       `module.decode(...)`, because dynamic calls put the code at a harder level in Lynx.
-- [x] `Probably.Ecto` does too, since 2026-12-17. Options are specific to each sketch. A new one
-      needs clauses for `init`, `fits?`, `misfit` and `merged`. Loading and dumping only compare the
-      kind, so their lemmas in `EctoLemmas.lean` need a case each.
+- [x] Every sketch has an Ecto type, since 2026-12-17. A new one needs a module with `init`, `fits?`
+      and `misfit`, a clause of `type!` in `Probably.Ecto`, and three lemmas in `EctoLemmas.lean` that
+      are copies of those of the others.
 - [x] The Lean lemmas that mention no sketch are shared, in directories of their own. A directory may
       only mention functions that every group using it reaches, which is why there are several.
 
