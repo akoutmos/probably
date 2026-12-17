@@ -25,21 +25,26 @@ of a million short ids takes 62 MB. A HyperLogLog answers the same question from
 typically off by 0.8%. It fits in a database column, and the sketches of seven days merge into the
 one of the week.
 
-Structures like that are called sketches. Probably has five:
+Structures like that are called sketches. Probably has nine:
 
 | Question | Sketch | Size | How far off |
 |---|---|---|---|
 | How many distinct items were there? | `Probably.HLL` | 16 KB | Typically by 0.8% |
 | Have I seen this item? | `Probably.Bloom` | 1.2 MB for a million items | "No" is always right, but 1% of items that were not added get a "yes" |
+| Is this item in a set that never changes? | `Probably.BinaryFuse` | 1.1 MB for a million items | "No" is always right, but 0.4% of items that are not in the set get a "yes" |
 | How often was this item added? | `Probably.CountMin` | 95 KB | Never too low, and 99% of the time at most 0.1% of the total too high |
 | How similar are these two sets? | `Probably.MinHash` | 7 KB | Typically by up to 1.6 points |
 | Which items were added most often? | `Probably.MisraGries` | 200 items and their counts | Never too high, and at most 1% of the total too low |
+| What are the median and the 99th percentile? | `Probably.KLL` | 8 KB | Typically by 0.3 points, and never by more than it says |
+| What does a random sample look like? | `Probably.Reservoir` | 1,000 items | Shares of the sample typically by up to 1.6 points |
+| Which items differ between these two sets? | `Probably.IBLT` | 7 KB for 100 differences | Finds all of them, or says that there are too many |
 
 These are the defaults. All of them can be made more accurate, or smaller.
 
 - **Proven, not only tested.** That a Bloom filter never misses an item, for example, is
   [proven for every input](guides/proofs.md), from the compiled code.
-- **Made to be merged.** Build sketches per day, per process or per node, and combine them later.
+- **Made to be merged.** Build sketches per day, per process or per node, and combine them later. Only
+  a binary fuse filter cannot be.
 - **Made to be stored.** There is a binary format with a checksum, and an Ecto type for each sketch.
   Adding to a stored sketch loses nothing when many processes do it at once.
 - **Pure Elixir.** No dependencies, and no NIFs to compile or to crash the VM.
@@ -118,9 +123,12 @@ Grafana.
 
 ## The sketches
 
-All of them have `new`, `add`, `add_all` and `merge`. An item can be any term, except for
-`Probably.MisraGries`, which takes strings and integers. If a `MapSet` or a `COUNT(DISTINCT ...)` is
-fast and small enough for you, use that instead: it is exact.
+All of them have `new`, `add`, `add_all` and `merge`, except for `Probably.BinaryFuse`, which is made
+from all its items at once. If a `MapSet` or a `COUNT(DISTINCT ...)` is fast and small enough for you,
+use that instead: it is exact.
+
+An item can be any term where only its hash is kept. `Probably.MisraGries`, `Probably.Reservoir` and
+`Probably.IBLT` give items back, so they take strings and integers. `Probably.KLL` takes numbers.
 
 ### HyperLogLog: how many distinct items?
 
@@ -144,6 +152,20 @@ iex> seen = Probably.Bloom.new(1_000_000, 0.01) |> Probably.Bloom.add_all(["ann"
 iex> Probably.Bloom.member?(seen, "ann")
 true
 iex> Probably.Bloom.member?(seen, "cat")
+false
+```
+
+### Binary fuse filter: is this item in a set that never changes?
+
+For lists that are made once and then read, such as leaked passwords or blocked addresses. It takes
+about a quarter less space than a Bloom filter that is wrong as often, but nothing can be added to it
+later:
+
+```elixir
+iex> blocked = Probably.BinaryFuse.new(["10.0.0.7", "10.0.0.9"])
+iex> Probably.BinaryFuse.member?(blocked, "10.0.0.7")
+true
+iex> Probably.BinaryFuse.member?(blocked, "10.0.0.8")
 false
 ```
 
@@ -183,9 +205,47 @@ iex> Probably.MisraGries.top(pages, 2)
 [{"/home", 3}, {"/about", 1}]
 ```
 
+### KLL: what are the median and the 99th percentile?
+
+For response times, order values and file sizes, where an average says little. Quantiles are items
+that were added, and `error/1` says how far off a rank can be at most:
+
+```elixir
+iex> times = Probably.KLL.new() |> Probably.KLL.add_all([120, 80, 95, 310, 88])
+iex> Probably.KLL.quantiles(times, [0.5, 0.99])
+[95, 310]
+iex> Probably.KLL.at_most(times, 100)
+3
+```
+
+### Reservoir sampling: what does a random sample look like?
+
+For questions you have not thought of yet. However many items there are, each has the same chance to
+be in the sample, so what holds for 12% of the sample holds for about 12% of everything:
+
+```elixir
+iex> visits = Probably.Reservoir.new(3) |> Probably.Reservoir.add_all(Enum.to_list(1..1_000))
+iex> visits |> Probably.Reservoir.sample() |> length()
+3
+iex> Probably.Reservoir.total(visits)
+1000
+```
+
+### IBLT: which items differ between these two sets?
+
+For two systems that should have the same records. Each makes a table of its own ids, and one of them
+sends it to the other. Its size depends on how many ids may differ, not on how many there are:
+
+```elixir
+iex> left = Probably.IBLT.new(10) |> Probably.IBLT.add_all(["ann", "bob", "cat"])
+iex> right = Probably.IBLT.new(10) |> Probably.IBLT.add_all(["bob", "cat", "dan"])
+iex> Probably.IBLT.difference(left, right)
+{:ok, {["ann"], ["dan"]}}
+```
+
 ## Adding many items
 
-Sketches are collectable, so `Enum.into/2` adds a stream of any length:
+Sketches that can be added to are collectable, so `Enum.into/2` adds a stream of any length:
 
 ```elixir
 File.stream!("visitors.txt")
@@ -194,7 +254,7 @@ File.stream!("visitors.txt")
 ```
 
 As they merge, the work can also be split up. This reads many files at once, and returns the same
-sketch as reading them one by one:
+sketch of visitors as reading them one by one:
 
 ```elixir
 Path.wildcard("visitors/*.txt")
@@ -233,6 +293,10 @@ schema "daily_stats" do
   field :page_views, Probably.CountMin.Ecto, error: 0.001, confidence: 0.99
   field :buyers, Probably.MinHash.Ecto, slots: 1_024
   field :top_pages, Probably.MisraGries.Ecto, size: 100
+  field :response_times, Probably.KLL.Ecto, size: 200
+  field :sampled_visits, Probably.Reservoir.Ecto, size: 1_000
+  field :customer_ids, Probably.IBLT.Ecto, differences: 100
+  field :blocked_addresses, Probably.BinaryFuse.Ecto, bits: 8
 end
 ```
 
@@ -255,14 +319,15 @@ from(s in DailyStats, where: s.day >= ^monday and not is_nil(s.visitors), select
 |> Probably.HLL.estimate()
 ```
 
-Three things to know:
+Four things to know:
 
 - **Always use `merge/5`.** Loading a sketch, adding to it and saving it with `Repo.update/2` loses
   items when two processes do it at once. In a Bloom filter that means missing items that were added.
-- **A merge can be retried, with two exceptions.** Count-Min and Misra-Gries count the same items
-  again.
+- **Not every merge can be retried.** Count-Min, Misra-Gries, KLL and IBLT count the same items again.
+  So does the total of a reservoir, though its sample stays the same.
 - **Each merge rewrites the whole column.** Merge in batches, and prefer a row per day or per customer
   to one large Bloom filter.
+- **A binary fuse filter is replaced, not merged.** Make a new one, and save it with `Repo.update/2`.
 
 ## What is proven
 
@@ -270,21 +335,24 @@ The laws of this library are checked by [Lynx](https://github.com/josevalim/lynx
 the compiled code to Lean and verifies a proof about it. They hold for every input, not for a sample.
 Among them:
 
-- Merging gives exactly the sketch of all the items, in any order, for all but Misra-Gries.
-- A Bloom filter has no false negatives.
+- Merging gives exactly the sketch of all the items, in any order, for all but Misra-Gries and KLL.
+- A Bloom filter has no false negatives, and neither has a binary fuse filter.
 - A Count-Min estimate is never too low, and a Misra-Gries one never too high.
 - Misra-Gries is too low by at most its error, and finds every item that is frequent enough.
+- No rank of KLL is off by more than its error, in any order and after any merges.
+- A reservoir keeps exactly the items that drew the lowest random numbers.
+- Items in both sets leave no trace when two IBLTs are compared.
 - Decoding an encoded sketch returns the same sketch. Decoding anything else returns an error or a
   valid sketch, and never raises.
 
 How far off the other estimates are is a statement about random hashes. That is tested against what
-the theory promises, not proven. [What is proven](guides/proofs.md) lists all 81 laws, and what they
+the theory promises, not proven. [What is proven](guides/proofs.md) lists all 131 laws, and what they
 do not cover.
 
 ## Performance
 
-With a million short strings and the default sizes, on an Apple M5 Pro. Adding and asking include the
-time to hash an item:
+With a million short strings and the default sizes, on an Apple M5 Pro, and floats for KLL. Adding and
+asking include the time to hash an item:
 
 | Sketch | Add an item | Ask | Merge | Encode | Decode |
 |---|---|---|---|---|---|
@@ -293,6 +361,10 @@ time to hash an item:
 | Count-Min | 0.22 µs | 0.07 µs | 120 µs | 100 µs | 230 µs |
 | MinHash | 0.04 µs | 2.5 µs | 6 µs | 7 µs | 16 µs |
 | Misra-Gries | 0.12 µs | 7 µs for the top 10 | 8 µs | 8 µs | 6 µs |
+| Binary fuse filter | 4.2 µs, to make it | 0.09 µs | - | 480 µs | 440 µs |
+| KLL | 0.10 µs | 88 µs for a quantile | 47 µs | 11 µs | 31 µs |
+| Reservoir | 0.08 µs | 2 µs for the sample | 32 µs | 28 µs | 54 µs |
+| IBLT | 0.47 µs | 91 µs to find 100 differences | 25 µs | 34 µs | 25 µs |
 
 Run `mix run bench/hll.exs`, or any of the others in `bench`, for those of your machine.
 
@@ -331,6 +403,14 @@ The sketches are implementations of, or variations on:
   of Li, Owen and Zhang, "One permutation hashing" (2012)
 - **Misra-Gries:** Misra and Gries, "Finding repeated elements" (1982), merged as by Agarwal, Cormode,
   Huang, Phillips, Wei and Yi, "Mergeable summaries" (2012)
+- **Binary fuse filter:** Graf and Lemire, "Binary fuse filters: fast and smaller than xor filters"
+  (2022)
+- **KLL:** Karnin, Lang and Liberty, "Optimal quantile approximation in streams" (2016)
+- **Reservoir sampling:** Jeffrey Vitter, "Random sampling with a reservoir" (1985), in the variant
+  that keeps the items with the lowest random numbers, which merges
+- **IBLT:** Goodrich and Mitzenmacher, "Invertible Bloom lookup tables" (2011), used as by Eppstein,
+  Goodrich, Uyeda and Varghese, "What's the difference? Efficient set reconciliation without prior
+  context" (2011)
 
 The proofs are possible thanks to [Lynx](https://github.com/josevalim/lynx) and
 [Lean](https://lean-lang.org).

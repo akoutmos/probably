@@ -4,8 +4,10 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
     Store sketches as ordinary columns, and add to them safely.
 
     Each sketch has an Ecto type with options of its own: `Probably.HLL.Ecto`,
-    `Probably.Bloom.Ecto`, `Probably.CountMin.Ecto`, `Probably.MinHash.Ecto` and
-    `Probably.MisraGries.Ecto`. All are a plain `:binary` in the database:
+    `Probably.Bloom.Ecto`, `Probably.BinaryFuse.Ecto`, `Probably.CountMin.Ecto`,
+    `Probably.MinHash.Ecto`, `Probably.MisraGries.Ecto`, `Probably.KLL.Ecto`,
+    `Probably.Reservoir.Ecto` and `Probably.IBLT.Ecto`. All are a plain `:binary` in
+    the database:
 
         # migration
         create table(:daily_stats) do
@@ -15,6 +17,7 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
           add :page_views, :binary
           add :buyers, :binary
           add :top_pages, :binary
+          add :response_times, :binary
         end
 
         create unique_index(:daily_stats, [:day])
@@ -27,6 +30,7 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
           field :page_views, Probably.CountMin.Ecto, error: 0.001
           field :buyers, Probably.MinHash.Ecto, slots: 1_024
           field :top_pages, Probably.MisraGries.Ecto, size: 100
+          field :response_times, Probably.KLL.Ecto, size: 200
         end
 
     PostgreSQL is the only supported database, as it is the only one this is tested
@@ -50,10 +54,14 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
     something reads and writes the whole sketch. For the same reason, select only the
     columns you need when listing rows.
 
-    Merging the same sketch again changes nothing, except for `Probably.CountMin`
-    and `Probably.MisraGries`, which then count its items twice. Before you retry a
-    merge of those, make sure that it did not go through. One way is to record the
-    batch in the same transaction.
+    Merging the same sketch again changes nothing for `Probably.HLL`, `Probably.Bloom`
+    and `Probably.MinHash`. The others then count its items twice, and
+    `Probably.Reservoir` only does so in its total. Before you retry a merge of those,
+    make sure that it did not go through. One way is to record the batch in the same
+    transaction.
+
+    A `Probably.BinaryFuse` cannot be merged, only replaced by a new one. As nothing is
+    added to what is stored, `Repo.update/2` is safe for it.
 
     ## Changing options
 

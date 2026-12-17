@@ -11,8 +11,9 @@ The first release.
 
 ### Added
 
-- Five sketches: `Probably.HLL` (HyperLogLog), `Probably.Bloom`, `Probably.CountMin`, `Probably.MinHash` and
-  `Probably.MisraGries`. All can be merged.
+- Nine sketches: `Probably.HLL` (HyperLogLog), `Probably.Bloom`, `Probably.BinaryFuse`, `Probably.CountMin`,
+  `Probably.MinHash`, `Probably.MisraGries`, `Probably.KLL`, `Probably.Reservoir` and `Probably.IBLT`. All but the
+  binary fuse filter can be merged.
 - `Probably.Codec`: a versioned binary format with a checksum, for storing and sending sketches.
 - An Ecto type for each sketch, such as `Probably.HLL.Ecto`, and `Probably.Ecto.merge/5` to add to a stored sketch
   without losing concurrent updates. Ecto is optional. PostgreSQL is the only supported database.

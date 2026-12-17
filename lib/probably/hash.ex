@@ -2,9 +2,9 @@ defmodule Probably.Hash do
   @moduledoc """
   Turns any term into the 58-bit hash that sketches consume.
 
-  Hashing is the only place a sketch sees your data. Everything after it works
-  on integers, so the laws proven about a sketch do not depend on which hash
-  function is used here.
+  For most sketches this is the only place they see your data. Everything after it
+  works on integers, so the laws proven about them do not depend on which hash
+  function is used here. Sketches that keep the items themselves say so.
 
   The hash joins two `:erlang.phash2/2` calls, the second one salted. A single
   call gives at most 32 bits, which starts to collide after tens of thousands of

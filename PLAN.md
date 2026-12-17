@@ -56,6 +56,16 @@ Made while building, and open to change:
 | Misra-Gries items are strings and 64-bit integers only | It stores the items themselves. Reading back arbitrary terms would let a stored value create atoms, and could not be proven safe. It can be relaxed later |
 | Misra-Gries fills to twice its size before it cuts back | The textbook cuts at every new item once full. With amounts other than 1 that took up to 30 µs per item, against 0.2 µs. The guarantee is the same, and the error lower |
 | Misra-Gries raises when the total passes 2^56 - 1 | Stopping there, as Count-Min does, would break the promise on its error |
+| A reservoir keeps the items with the lowest random numbers, rather than replacing at random | Vitter's version draws again for every merge, so a merged sample is not a function of its parts. This way merging is exact, can be repeated, and is proven |
+| `add_random/3` takes the random number as an argument | Laws cannot cover `:rand`. It also samples distinct items, with the hash as the number |
+| KLL decides by a hash which half of a level moves up, not by `:rand` | The same items give the same sketch, so laws and tests can cover all of it |
+| KLL keeps track of how far off ranks can be, in two numbers | The limit on the error is then proven for what really happened, instead of a chance of it |
+| Its lower levels keep at least a quarter of the size | The textbook shrinks them to two items. The proven limit on the error is divided by the size of the smallest level, so it would say nothing then |
+| IBLT cells add numbers up instead of combining bits with exclusive or | An item that was added twice does not vanish, counts can be negative, and strings of different lengths need no padding |
+| IBLT counts wrap around at 2^55 | Stopping there, as Count-Min does, would break that removing undoes adding |
+| IBLTs are made for a number of differences, not cells | Nobody knows cell counts by heart. The formula was measured: less than 1 in 1,000 fails at the number asked for |
+| After making a binary fuse filter, every item is looked up, and those it misses are kept in a list | Making one works by chance, after up to 32 tries. This way no item is missed whatever happens, and the proof does not depend on how the table is filled. The list has been empty in every test |
+| A binary fuse filter gets `merge: false` in its Ecto type, and `Probably.Ecto.merge/5` raises for it | It cannot be merged. The error says to make a new one and save that |
 | Other contents are tuples of 56-bit integers, in a tree of tuples | Measured in `bench/bloom_representations.exs`. OTP's `:array` was slower, cannot be compared for equality, and changes inside between releases |
 | Bits within a block come from a small generator, not double hashing | Double hashing repeats itself within 896 bits: at a target of 0.0001% it was wrong 33 times too often |
 
@@ -69,14 +79,19 @@ Made while building, and open to change:
 | `lib/probably/count_min.ex` | Count-Min: `new`, `sized`, `add` with an amount, `add_all`, `add_hash`, `estimate`, `estimate_hash`, `merge`, `valid?`, plus `Collectable` and `Inspect` |
 | `lib/probably/min_hash.ex` | MinHash: `new`, `add`, `add_all`, `add_hash`, `similarity`, `merge`, `valid?`, plus `Collectable` and `Inspect` |
 | `lib/probably/misra_gries.ex` | Misra-Gries: `new`, `add` with an amount, `add_all`, `top`, `estimate`, `error`, `total`, `merge`, `valid?`, plus `Collectable` and `Inspect` |
+| `lib/probably/binary_fuse.ex` | Binary fuse filter: `new`, `member?`, `valid?`, plus `Inspect` |
+| `lib/probably/kll.ex` | KLL: `new`, `add`, `add_all`, `quantile`, `quantiles`, `at_most`, `error`, `total`, `merge`, `valid?`, plus `Collectable` and `Inspect` |
+| `lib/probably/reservoir.ex` | Reservoir sampling: `new`, `add`, `add_all`, `add_random`, `sample`, `total`, `merge`, `valid?`, plus `Collectable` and `Inspect` |
+| `lib/probably/iblt.ex` | IBLT: `new`, `add`, `add_all`, `remove`, `merge`, `subtract`, `difference`, `entries`, `valid?`, plus `Collectable` and `Inspect` |
+| `lib/probably/item.ex` | Internal: items that are stored themselves, as bytes. For Misra-Gries and reservoirs |
 | `lib/probably/blocks.ex` | Internal: the tree that Bloom filters, Count-Min and MinHash keep their contents in |
 | `lib/probably/codec.ex` | Versioned binary format with a checksum, for all sketches |
 | `lib/probably/ecto.ex` | `merge/5` with a row lock and optional create-if-missing |
 | `lib/probably/*/ecto.ex` | The Ecto type of each sketch: its options, and whether a sketch has the size they ask for |
 | `lib/probably/ecto/type.ex` | Internal: what those types have in common |
-| `test/laws/{hll,bloom,count_min,min_hash,misra_gries,codec}_test.exs` | The 10, 13, 15, 15, 16 and 12 laws and their proofs |
-| `test/laws/{hll,bloom,count_min,min_hash,misra_gries}/lemmas/*.lean` | What sketches look like and when they are valid. Shared with the codec laws |
-| `test/laws/{blocks,items,pairs}/*/*.lean` | Lemmas that several groups use: about the tree, hashing and lists, and pairs of numbers |
+| `test/laws/*_test.exs` | The laws and their proofs: 10 for HLL, 13 for Bloom, 4 for the binary fuse filter, 15 for Count-Min, 15 for MinHash, 16 for Misra-Gries, 15 for KLL, 10 for reservoirs, 13 for IBLT and 20 for the codec |
+| `test/laws/{hll,bloom,...}/lemmas/*.lean` | What sketches look like and when they are valid. Shared with the codec laws |
+| `test/laws/{blocks,bytes,entries,hashes,items,kept,pairs,sorted,subsets}/*/*.lean` | Lemmas that several groups use: about the tree, binaries as bytes, maps, hashing, lists, items that are stored themselves, pairs of numbers, sorting, and lists with the same items |
 | `test/laws/*/postlude/*.lean` | The other lemmas of each group |
 | `test/support/law_helpers.ex` | Elixir functions that the laws of several sketches use |
 | `bench/*.exs` | Timings of every sketch, and of the ways considered to hold their contents |
@@ -84,7 +99,7 @@ Made while building, and open to change:
 
 ### Evidence so far
 
-- All 81 laws verify in under 30 seconds. Lean's own kernel and the five checkers bundled
+- All 131 laws verify in about 15 seconds on an Apple M5 Pro. Lean's own kernel and the five checkers bundled
   with it accept them.
 - Eight deliberate bugs in HLL's merge, register update, rank, checksum and decoder were each
   rejected, and so were 14 in the Bloom filter, the decoder and the Ecto type. Of 13 more in the
@@ -94,7 +109,13 @@ Made while building, and open to change:
   Of 23 planted for Misra-Gries, the laws rejected 20 and the tests the other 3.
   Of 25 planted when atoms, checksums and the Ecto types changed, the laws rejected 7 and the tests
   the other 18, most of them in options and in `merge/5`, which the laws do not cover.
-- The fast tests and the database tests pass on Elixir 1.18.4, 1.19.4 and 1.20.5.
+  Of 83 planted in reservoirs, KLL, IBLT, the binary fuse filter and their storage, the laws rejected
+  80. Among them were 7 changes in KLL and IBLT that the tests did not notice, such as a limit on the
+  error that was too low, and 2 in how the binary fuse filter picks seeds, which tests now catch too.
+  Of the other 3, the tests caught two in options, and one, numbers from too small a range in
+  reservoirs, after adding a test.
+- The fast tests and the database tests pass on Elixir 1.18.4, 1.19.4 and 1.20.5, also from a clean copy
+  after the last four structures.
 - Bloom filters have the error rate they were made for, from 10% down to 0.0001%.
 - Timings of a Bloom filter for a million items at 1%, on an Apple M5 Pro, hashing included: 240 ns
   to add, 70 ns to look up, 1.3 ms to merge, 1.8 ms to encode, 7.5 ms to decode. It takes 1.5 MB in
@@ -117,8 +138,19 @@ Made while building, and open to change:
   1.9 KB encoded, and a merge into a column takes 0.6 ms.
 - The error of Misra-Gries was about half of what is allowed on skewed items and on items that are all
   different, and two thirds with random amounts.
-- No flipped bit in an encoded sketch goes unnoticed, for any of the five.
-- 200 merges into one PostgreSQL row, 20 at a time, lose nothing, for any sketch. Without the
+- Timings of reservoirs with the default size of 1,000, on the same machine: 77 ns to add, 31 µs to merge,
+  27 µs to encode, 52 µs to decode, 23 KB encoded. Shares estimated from one were typically off by as much
+  as theory says: 1.5 points for a share of one third.
+- Timings of KLL with the default size of 200: 100 ns to add, 46 µs for a quantile, 44 µs to merge, 15 µs
+  to encode, 40 µs to decode, 8.3 KB encoded. Ranks were typically off by 0.26 points, and the
+  proven limit was 4.7 points after a million items.
+- Timings of an IBLT for the default of 100 differences: 430 ns to add, 100 µs to find them, 25 µs to merge,
+  26 µs to encode, 24 µs to decode, 6.7 KB encoded. It found no answer in at most 0.07% of runs with as
+  many differences as it was made for, for numbers from 1 to 1,000.
+- A binary fuse filter for a million items takes 9.2 bits for each, and 4 µs and 1 KB of memory to make.
+  Looking up takes 70 ns, as long as in a Bloom filter. It was wrong for 0.38 to 0.39% of other items.
+- No flipped bit in an encoded sketch goes unnoticed, for any of the nine.
+- 200 merges into one PostgreSQL row, 20 at a time, lose nothing, for any sketch that can be merged. Without the
   lock, the concurrency tests fail.
 - Merging 100 new items into a Bloom column takes 0.8 ms for a filter of 10,000 items, 2.8 ms for
   100,000 and 18 ms for a million, with PostgreSQL 18 on the same Apple M5 Pro. PostgreSQL does not
@@ -139,7 +171,9 @@ Made while building, and open to change:
 - [ ] An atom inside another term, such as `{:event, :login}`, is still hashed from 28 bits that are not
       very random: 30 of 20,000 short English words shared a hash. It is documented in `Probably.Hash`.
 - [ ] CI has not run on GitHub yet. Its steps were run one by one on macOS.
-- [ ] Merging a Count-Min or Misra-Gries sketch into a column twice counts it twice. `merge/5` cannot tell, so the
+- [ ] Making a binary fuse filter takes 1 KB of memory for each item, as it works on maps. For tens of
+      millions of items, `:atomics` or tuples would need far less.
+- [ ] Merging a Count-Min, Misra-Gries or KLL sketch, or an IBLT, into a column twice counts it twice. `merge/5` cannot tell, so the
       docs say to record which batches went in. A helper for that could be worth having.
 - [ ] Counters take 7 bytes however low they are, so sketches with few items are mostly zeros.
       PostgreSQL compresses those, `Probably.Codec` does not.
@@ -163,22 +197,23 @@ Made while building, and open to change:
    filter that means false negatives, the one thing it promises not to have.
 4. **Check that proofs can fail.** Break the code on purpose for each new structure.
 5. **Know which merges can be retried.** HLL, Bloom and MinHash merges are idempotent. Those of
-   Count-Min and Misra-Gries are not, so a retried job counts twice. Document it on each structure.
+   Count-Min, Misra-Gries, KLL and IBLT are not, so a retried job counts twice. A reservoir keeps its
+   sample, but not its total. Document it on each structure.
 
 ## The families
 
-Categories are defined by the question they answer. The fit column estimates how well Lynx suits
-each one. HLL, Bloom, Count-Min, MinHash and Misra-Gries have been tried.
+Categories are defined by the question they answer. The fit column says how well Lynx suits each one.
+For families where nothing is done yet, it is an estimate.
 
 | Family | Question | Algorithms | Fit for proofs |
 |---|---|---|---|
-| Membership | Have I seen X? | Bloom (done), counting Bloom, cuckoo, quotient, xor, binary fuse, ribbon | Good for Bloom, hard for cuckoo |
+| Membership | Have I seen X? | Bloom (done), binary fuse (done), counting Bloom, cuckoo, quotient, xor, ribbon | Good for Bloom and for filters that are looked through afterwards, hard for cuckoo |
 | Cardinality | How many distinct items? | HLL (done), UltraLogLog, CPC, KMV, Theta | Strong |
 | Frequency and heavy hitters | How often, and what is in the top K? | Count-Min (done), Misra-Gries (done), Count Sketch, SpaceSaving, HeavyKeeper, Morris | Strong to best |
-| Quantiles | What is the p99? | KLL, REQ, t-digest, DDSketch, GK | Poor for t-digest and DDSketch, which rely on floats |
+| Quantiles | What is the p99? | KLL (done), REQ, t-digest, DDSketch, GK | Strong for KLL, with its error as a hard limit. Poor for t-digest and DDSketch, which rely on floats |
 | Similarity | How alike are two things? | MinHash (done), SimHash, LSH | Strong |
-| Sampling | What is a fair subset? | Reservoir, weighted reservoir, VarOpt | Partial: size and membership, not uniformity |
-| Set reconciliation | What differs between two sets? | IBLT, PinSketch | Not assessed |
+| Sampling | What is a fair subset? | Reservoir (done), weighted reservoir, VarOpt | Strong for which items are kept, given their random numbers. Not that those are random |
+| Set reconciliation | What differs between two sets? | IBLT (done), PinSketch | Strong: what is in both sets cancels out exactly. Not that there is an answer |
 | Vector and matrix | Can I shrink this and keep distances? | AMS, Johnson-Lindenstrauss, Frequent Directions | Not assessed. Niche, and float-heavy |
 
 Sliding windows and time decay are modifiers that apply across families. Skip lists and treaps
@@ -213,8 +248,11 @@ The second sketch is the time to do this, not before.
 - [x] `Probably.Codec` handles every sketch, with ordinary function clauses rather than
       `module.decode(...)`, because dynamic calls put the code at a harder level in Lynx.
 - [x] Every sketch has an Ecto type, since 2026-12-17. A new one needs a module with `init`, `fits?`
-      and `misfit`, a clause of `type!` in `Probably.Ecto`, and three lemmas in `EctoLemmas.lean` that
-      are copies of those of the others.
+      and `misfit`, and a clause of `type!` in `Probably.Ecto`.
+- [x] A new sketch in the codec laws needs a file with its `round_trip` and `from_bytes_safe`, such as
+      `FuseCodecLemmas.lean`, a constructor of `Sketch` and a clause in `DecodeLemmas.lean`, three lemmas
+      in `EctoLemmas.lean` and three in `LawLemmas.lean` that are copies of those of the others, and its
+      name in each list of `codec_test.exs`.
 - [x] The Lean lemmas that mention no sketch are shared, in directories of their own. A directory may
       only mention functions that every group using it reaches, which is why there are several.
 
@@ -227,9 +265,13 @@ The second sketch is the time to do this, not before.
 - [x] **Misra-Gries**, built on 2026-12-17 rather than SpaceSaving, as it merges more simply. The
       *entire* guarantee is proven: no part of it relies on chance.
 
+- [x] **Reservoir sampling, KLL, IBLT and the binary fuse filter**, built on 2026-12-17 at the
+      owner's request, from the list below.
+
 ### Later
 
-- KLL, reservoir sampling, IBLT, cuckoo and binary fuse filters.
+- Cuckoo filters, which can forget items, unlike Bloom filters. Moving items around makes "never misses
+  an item" much harder to prove than for a filter that is looked through afterwards.
 - [UltraLogLog](https://github.com/dynatrace-research/ultraloglog-paper), next to HLL and with a number
   of its own in the storage format. It also takes a byte per register, but is off by `0.78 / sqrt(m)`
   instead of `1.04 / sqrt(m)`, so 8 KB do what takes HLL 16 KB. A prototype confirmed that, and merged
@@ -321,6 +363,9 @@ The sandbox it would use otherwise needs Linux.
 - **State what survives every step**, when a structure is not exact. The laws of Misra-Gries say that
   adding and merging keep counts right for *any* valid sketch and any true count. By induction that
   covers every way to combine shards, which no law about two lists would.
+- **Check the result instead of proving the algorithm.** Filling a binary fuse filter is intricate, and
+  works by chance. As all items are looked up afterwards, the proof only needs that filling it ends with
+  a table of the right size.
 - **Maps enumerate in an unknown order** in Lynx, as they should. `EntryLemmas.lean` treats a map as a
   list of entries up to their order, and `MapLemmas.lean` shows that order does not matter to `===`.
 - **The laws do not cover damage.** They say that decoding is safe, not that it notices a change.

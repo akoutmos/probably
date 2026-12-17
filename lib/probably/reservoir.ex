@@ -53,7 +53,7 @@ defmodule Probably.Reservoir do
   defstruct [:size, :total, :count, :entries]
 
   @typedoc "An integer of at most 64 bits, or a binary of at most 65,535 bytes."
-  @type item :: Item.t()
+  @type item :: integer() | binary()
 
   # Entries are items with the number they drew, from the highest number to the
   # lowest. The first is the one to beat once there are `size` of them, so most

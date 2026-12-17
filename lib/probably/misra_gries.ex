@@ -57,7 +57,7 @@ defmodule Probably.MisraGries do
   defstruct [:size, :counts, :total, :error]
 
   @typedoc "An integer of at most 64 bits, or a binary of at most 65,535 bytes."
-  @type item :: Item.t()
+  @type item :: integer() | binary()
 
   @type t :: %MisraGries{
           size: pos_integer(),

@@ -12,7 +12,16 @@ defmodule Probably.BinaryFuseTest do
       filter = BinaryFuse.new(items, bits)
       assert BinaryFuse.valid?(filter)
       assert Enum.all?(items, &BinaryFuse.member?(filter, &1))
+      # Only for when all seeds fail, which has never been seen.
+      assert filter.rest == []
     end
+  end
+
+  # A few percent of small sets do not work out at first.
+  test "starts over with another seed when it gets stuck" do
+    seeds = for n <- 1..1_000, do: BinaryFuse.new(Enum.map(1..50, &{n, &1})).seed
+    assert Enum.count(seeds, &(&1 > 0)) in 20..80
+    assert 1 in seeds and Enum.max(seeds) <= 4
   end
 
   test "only the items matter, not their order or number" do

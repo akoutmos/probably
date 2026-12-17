@@ -50,6 +50,18 @@ defmodule Probably.ReservoirTest do
     for item <- 1..50, do: assert(deviation(counts[item], runs, 10 / 50) < 4.5)
   end
 
+  # With fewer numbers there would be ties, which go to the lower item.
+  test "items draw their numbers from all of 0..2**58 - 1" do
+    :rand.seed(:exsss, {1, 2, 3})
+    %{entries: entries} = Reservoir.add_all(Reservoir.new(10_000), Enum.to_list(1..10_000))
+    randoms = Enum.map(entries, &elem(&1, 0))
+    assert length(Enum.uniq(randoms)) == 10_000
+
+    tenths = Enum.frequencies_by(randoms, &div(10 * &1, 2 ** 58))
+    assert Map.keys(tenths) == Enum.to_list(0..9)
+    for {_tenth, count} <- tenths, do: assert(deviation(count, 10_000, 0.1) < 4)
+  end
+
   test "and stays so after merging a large one with a small one" do
     :rand.seed(:exsss, {4, 5, 6})
     runs = 1_000
