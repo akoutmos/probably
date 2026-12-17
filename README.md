@@ -2,14 +2,26 @@
 
 Probabilistic data structures in pure Elixir, with the parts that can be proven, proven.
 
+| Question | Use |
+|---|---|
+| How many distinct items were there? | `Probably.HLL` |
+| Have I seen this item? | `Probably.Bloom` |
+
 ```elixir
-alias Probably.HLL
+alias Probably.{Bloom, HLL}
 
 monday = HLL.new() |> HLL.add_all(["ann", "bob", "cat"])
 tuesday = HLL.new() |> HLL.add_all(["bob", "dan"])
 
 monday |> HLL.merge(tuesday) |> HLL.estimate() |> round()
 #=> 4
+
+seen = Bloom.new(1_000_000, 0.01) |> Bloom.add_all(["ann", "bob"])
+
+Bloom.member?(seen, "ann")
+#=> true, always: an item that was added is never missed
+Bloom.member?(seen, "cat")
+#=> false, but wrongly true for 1% of items once the filter holds a million
 ```
 
 ## What is proven and what is tested
@@ -20,25 +32,40 @@ not for a sample.
 
 | Proven for every input | Law |
 |---|---|
+| A Bloom filter has no false negatives | `no_false_negatives`, `adding_keeps_members`, `merging_keeps_members` |
+| It says an item is a member exactly when all the item's bits were set | `members_have_their_bits_set` |
 | Merging shards gives exactly the sketch of all the items | `sharding_is_exact` |
 | The order of items does not matter | `order_is_irrelevant` |
 | Adding an item again changes nothing | `adding_twice_changes_nothing` |
 | Merging is commutative, associative and idempotent | `merge_commutes`, `merge_associates`, `merge_is_idempotent` |
 | Adding and merging keep a sketch valid | `add_stays_valid`, `merge_stays_valid` |
-| Decoding an encoded sketch returns the same sketch | `encoding_round_trips` |
+| Decoding an encoded sketch returns the same sketch | `hll_round_trips`, `bloom_round_trips` |
 | Decoding any term returns a valid sketch or an error, and never raises | `decoding_never_raises` |
 | The same two properties for the Ecto type | `ecto_column_round_trips`, `ecto_load_never_raises` |
 
 | Tested, not proven | Why |
 |---|---|
-| How accurate estimates are | A statement about random hashes, so it is measured |
+| How accurate estimates are, and how often a Bloom filter is wrong | Statements about random hashes, so they are measured |
 | That concurrent merges lose nothing | Depends on the database's locks, so it runs against PostgreSQL |
 
 A proof is only as good as Lynx's model of the Erlang runtime, and it says nothing about speed or
 memory. Proofs are also tied to the compiled code: a harmless refactor, or a new Elixir or OTP
 release, can need a proof to be adjusted.
 
-## Storing sketches with Ecto
+The laws between `sharding_is_exact` and `merge_stays_valid` are proven for each sketch.
+
+## Storing sketches
+
+`Probably.Codec` turns any sketch into a binary and back, with a checksum and a version:
+
+```elixir
+binary = Probably.Codec.encode(seen)
+{:ok, ^seen} = Probably.Codec.decode(binary)
+```
+
+### With Ecto
+
+HyperLogLog sketches can be columns of their own. Bloom filters cannot yet.
 
 ```elixir
 schema "daily_stats" do
@@ -66,6 +93,7 @@ neither.
 ```console
 mix test --exclude laws        # fast tests
 mix test --only laws           # proofs
+mix run bench/bloom.exs        # timings
 DATABASE_URL=ecto://postgres:postgres@localhost/probably_test mix test   # everything
 ```
 

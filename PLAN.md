@@ -39,6 +39,9 @@ Made while building, and open to change:
 | `Ecto.ParameterizedType` rather than `Ecto.Type` | Precision differs per field |
 | `cast` accepts sketch structs only, never bytes | Cast input comes from outside, so bytes would let a form submission forge a sketch |
 | Ecto is optional | The core stays free of dependencies |
+| Bloom filters are blocked: an item only touches one block of 896 bits | Twice as fast to add to, as one small tuple is copied. Costs 2% more bits at an error rate of 1%, 8% at 0.01%, which `new/2` adds |
+| Their blocks are tuples of 56-bit integers, in a tree of tuples | Measured in `bench/bloom_representations.exs`. OTP's `:array` was slower, cannot be compared for equality, and changes inside between releases |
+| Bits within a block come from a small generator, not double hashing | Double hashing repeats itself within 896 bits: at a target of 0.0001% it was wrong 33 times too often |
 
 ## What exists
 
@@ -46,18 +49,26 @@ Made while building, and open to change:
 |---|---|
 | `lib/probably/hash.ex` | Any term to a 58-bit integer |
 | `lib/probably/hll.ex` | HyperLogLog: `new`, `add`, `add_all`, `add_hash`, `merge`, `estimate`, `valid?`, plus `Collectable` and `Inspect` |
-| `lib/probably/codec.ex` | Versioned binary format with a checksum |
+| `lib/probably/bloom.ex` | Bloom filter: `new`, `sized`, `add`, `add_all`, `add_hash`, `member?`, `member_hash?`, `merge`, `valid?`, plus `Collectable` and `Inspect` |
+| `lib/probably/codec.ex` | Versioned binary format with a checksum, for both sketches |
 | `lib/probably/ecto.ex` | Ecto type, and `merge/5` with a row lock and optional create-if-missing |
-| `test/laws/hll_test.exs` | The 12 laws and their proofs |
-| `test/laws/hll/postlude/*.lean` | The lemmas behind them |
+| `test/laws/{hll,bloom,codec}_test.exs` | The 8, 13 and 5 laws and their proofs |
+| `test/laws/{hll,bloom}/lemmas/*.lean` | What sketches look like and when they are valid. Shared with the codec laws |
+| `test/laws/*/postlude/*.lean` | The other lemmas of each group |
+| `bench/*.exs` | Timings of Bloom filters, and of the ways considered to hold their bits |
 | `test/probably/*_test.exs` | Accuracy, format and PostgreSQL concurrency tests |
 
 ### Evidence so far
 
-- All 12 laws verify in about 13 seconds. Lean's own kernel and its two bundled independent
+- All 26 laws verify in under 15 seconds. Lean's own kernel and its two bundled independent
   checkers accept them.
-- Eight deliberate bugs in the merge, register update, rank, checksum and decoder were each
-  rejected.
+- Eight deliberate bugs in HLL's merge, register update, rank, checksum and decoder were each
+  rejected, and so were 14 in the Bloom filter, the decoder and the Ecto type.
+- The fast tests pass on Elixir 1.18.4, 1.19.4 and 1.20.5.
+- Bloom filters have the error rate they were made for, from 10% down to 0.0001%.
+- Timings of a Bloom filter for a million items at 1%, on an Apple M5 Pro, hashing included: 240 ns
+  to add, 70 ns to look up, 1.3 ms to merge, 1.8 ms to encode, 7.5 ms to decode. It takes 1.5 MB in
+  memory and 1.2 MB encoded.
 - 200 merges into one PostgreSQL row, 20 at a time, lose nothing. Without the lock, the
   concurrency tests failed on three runs out of three.
 - Rough timings at precision 14, on a two-core cloud machine: merge 0.4 ms, estimate 0.7 ms,
@@ -67,11 +78,12 @@ Made while building, and open to change:
 
 ### Known gaps
 
-- [ ] Only run on Elixir 1.20.5, OTP 29.1.2 and PostgreSQL 16. `mix.exs` claims `~> 1.18`.
-- [ ] Tested against GitHub releases because Hex was unreachable. Run `mix deps.get` first and
-      confirm that the versions in `mix.exs` resolve.
-- [ ] No CI, no benchmarks, no published docs.
+- [ ] The laws have only run on Elixir 1.20.5 with OTP 29.1.2, and the database tests only on
+      PostgreSQL 16, before Bloom filters were added.
+- [ ] No CI, no benchmarks of HLL, no published docs.
+- [ ] Bloom filters cannot be Ecto columns. `Probably.Ecto` refuses to load one.
 - [ ] The laws cover `add/2` and `add_all/2`, not the `Collectable` path around them.
+- [ ] `Bloom.new/2` is tested only, as computing a size takes floats. The laws start at `sized/2`.
 - [ ] `estimate/1` is tested only. Its loops over floats have no termination proof.
 - [ ] `Probably.Ecto` is not supported inside embeds, because raw bytes are not valid JSON.
 - [ ] `Probably.Ecto.merge/5` is untested on MySQL, where `:conflict_target` cannot work.
@@ -82,7 +94,7 @@ Made while building, and open to change:
    random hashes. Test it statistically and never call it verified. The same goes for anything
    the database does. "Verified codec" is true; "verified persistence" is not.
 2. **Never change what a stored byte means.** Add a format version and keep decoding the old one.
-   The golden test in `hll_test.exs` guards this. ExDataSketch 0.10.1 changed its UltraLogLog
+   The golden tests in `hll_test.exs` and `bloom_test.exs` guard this. ExDataSketch 0.10.1 changed its UltraLogLog
    format, and older sketches had to be rebuilt.
 3. **Never load, change and save a stored sketch.** Two processes doing it lose items. In a Bloom
    filter that means false negatives, the one thing it promises not to have.
@@ -93,11 +105,11 @@ Made while building, and open to change:
 ## The families
 
 Categories are defined by the question they answer. The fit column estimates how well Lynx suits
-each one. Only HLL has been tried.
+each one. Only HLL and Bloom have been tried.
 
 | Family | Question | Algorithms | Fit for proofs |
 |---|---|---|---|
-| Membership | Have I seen X? | Bloom, counting Bloom, cuckoo, quotient, xor, binary fuse, ribbon | Good for Bloom, hard for cuckoo |
+| Membership | Have I seen X? | Bloom (done), counting Bloom, cuckoo, quotient, xor, binary fuse, ribbon | Good for Bloom, hard for cuckoo |
 | Cardinality | How many distinct items? | HLL (done), UltraLogLog, CPC, KMV, Theta | Strong |
 | Frequency and heavy hitters | How often, and what is in the top K? | Count-Min, Count Sketch, SpaceSaving, Misra-Gries, HeavyKeeper, Morris | Strong to best |
 | Quantiles | What is the p99? | KLL, REQ, t-digest, DDSketch, GK | Poor for t-digest and DDSketch, which rely on floats |
@@ -113,32 +125,17 @@ are out of scope: their answers are exact, and only their running time is random
 
 ### 0. Housekeeping
 
-- [ ] `mix deps.get`, then run the full suite on your machine (commands below).
+- [ ] Run the PostgreSQL tests on your machine (commands below). Everything else has run.
 - [x] Choose a license: MIT, decided 2026-12-16.
-- [ ] Settle the name.
+- [ ] Settle the name. `probably` was free on Hex on 2026-12-16.
 - [ ] Add CI: fast tests on Elixir 1.18, 1.19 and 1.20, laws on one version, and PostgreSQL as a
       service.
 
-### 1. Bloom filter
+### 1. Bloom filter: done
 
-It is what most people will come for. Lynx has a [Bloom filter
-example](https://github.com/josevalim/lynx/blob/main/examples/bloom_filter.exs) to learn from. It
-is in the repository but not in the Hex package. It keeps all its bits in one integer, so every
-insert copies the whole filter: fine for a proof, not for production.
-
-- [ ] **Choose a representation by measuring.** A filter for a million items at 1% error is about
-      1.2 MB, too much to copy per insert. Candidates are a map or `:array` of small binary
-      blocks, or a blocked filter where each item touches one block. Lynx's
-      `examples/otp/array.exs` already proves laws about OTP's `:array`.
-- [ ] **Derive the k positions from one 58-bit hash** by double hashing, so `Probably.Hash` stays
-      the only hash.
-- [ ] **Compute the size from items and error rate outside the laws**, since it needs `:math.log`.
-      State the laws over the number of bits and hashes.
-- [ ] **Laws:** no false negatives; adding keeps earlier members; merging equals adding both
-      lists; merge commutes, associates and is idempotent; the fast version agrees with a simple
-      one; encoding round trips; decoding never raises.
-- [ ] **Test, do not prove,** the false positive rate.
-- [ ] Give it sketch number 2 in the format, with its own parameters.
+Built on 2026-12-16, with two changes to the original plan: a generator instead of double hashing,
+and a law that compares `member?` with a textbook filter. Without that law, a `member?` that always
+says yes would pass every other one.
 
 ### 2. Make room for more than one sketch
 
@@ -146,14 +143,13 @@ The second sketch is the time to do this, not before.
 
 - [ ] Add a behaviour for what sketches share: merge, encode, decode, valid. One behaviour for
       every operation will not fit, since a static filter has no `add`, for example.
-- [ ] `Probably.Codec` and `Probably.Ecto` name `Probably.HLL` directly. Dispatch on the sketch
-      number with ordinary function clauses rather than `module.decode(...)`, because dynamic
-      calls put the code at a harder level in Lynx.
-- [ ] `Probably.Ecto` options become specific to each sketch.
-- [ ] Move the Lean lemmas that mention no sketch into a shared directory loaded with `prelude`:
-      `bin`, `byte_segment`, `matchTail_bin`, `bin_segment`, `part_returns`, `bsl_one`, `field`,
-      `segment`, `match_natural` and `bits_bin`. A prelude cannot import translated modules, and
-      these do not need to.
+- [x] `Probably.Codec` handles both sketches, with ordinary function clauses rather than
+      `module.decode(...)`, because dynamic calls put the code at a harder level in Lynx.
+- [ ] Do the same for `Probably.Ecto`, which names `Probably.HLL` directly. Its options become
+      specific to each sketch, and `load/3` must keep refusing a sketch of another kind.
+- [ ] Move the Lean lemmas that mention no sketch into a shared directory. `hash_returns` and
+      `proper_list` are now written twice. `postlude` takes a list of directories, which is how the
+      codec laws use the lemmas of both sketches.
 
 ### 3. The rest of the first release
 
@@ -218,6 +214,16 @@ which is what the proof has to be about.
 
 ### Lessons learned
 
+- **Describe a structure as a function**, such as from a block and a word to its bits, and prove
+  that the code builds the term of that function. Adding and merging became a bitwise "or" of two
+  functions, and most Bloom laws then take a line or two.
+- **Say when an answer is yes, not only that it is yes.** See step 1 above.
+- **Lynx translates only what a group's laws reach**, so a lemma can be shared between groups only
+  if each of them reaches the functions it mentions.
+- **Rewrite binds with a lemma**, such as `ok_bind`, rather than unfolding `bind`. It saves the
+  kernel a lot of work, and once avoided a `deep recursion` error.
+- **Give the size when a binary starts with another binary**, as in `<<a::binary-size(i), ...>>`.
+  Without it the runtime appends to a copy of `a`, which over-allocates.
 - **State laws over structs you build**, such as `sketch(p, registers)`, rather than any valid
   term. A struct with a stray extra key passes `valid?` but is not `===` to its round trip.
 - **Recurse over lists in code the laws reach.** `Enum` goes through a protocol and reaches every
@@ -246,8 +252,7 @@ which is what the proof has to be about.
 
 ## Open questions
 
-- **Name.** `probably` looked unclaimed on Hex, but that was not confirmed. Run
-  `mix hex.info probably`. `roughly` was the runner-up.
+- **Name.** `probably` was free on Hex on 2026-12-16. `roughly` was the runner-up.
 - **Oldest supported Elixir.** Lynx needs 1.18, but only for tests.
 - **One package or two?** Ecto support could move to `probably_ecto` if the optional dependency
   becomes awkward.
