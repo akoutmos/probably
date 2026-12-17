@@ -253,6 +253,49 @@ defmodule Probably.Bloom do
 
   defp merge_words([], []), do: []
 
+  @doc """
+  Whether a term is a well-formed filter.
+
+  Every function here returns valid filters when given valid ones.
+  """
+  @spec valid?(term()) :: boolean()
+  def valid?(%Bloom{blocks: blocks, hashes: hashes, tree: tree}) when is_size(blocks, hashes),
+    do: valid_node?(tree, blocks, shift(blocks))
+
+  def valid?(_), do: false
+
+  # A node over `blocks` blocks.
+  defp valid_node?(node, blocks, 0) when is_tuple(node) and tuple_size(node) == blocks,
+    do: valid_blocks?(Tuple.to_list(node))
+
+  defp valid_node?(node, blocks, shift)
+       when is_tuple(node) and shift > 0 and tuple_size(node) == bsr(blocks - 1, shift) + 1,
+       do: valid_nodes?(Tuple.to_list(node), blocks, shift)
+
+  defp valid_node?(_node, _blocks, _shift), do: false
+
+  defp valid_nodes?([node], blocks, shift), do: valid_node?(node, blocks, shift - @fanout_bits)
+
+  defp valid_nodes?([node | nodes], blocks, shift) do
+    full = bsl(1, shift)
+
+    valid_node?(node, full, shift - @fanout_bits) and
+      valid_nodes?(nodes, blocks - full, shift)
+  end
+
+  defp valid_blocks?([block | blocks]) when is_tuple(block) and tuple_size(block) == @block_words,
+    do: valid_words?(Tuple.to_list(block)) and valid_blocks?(blocks)
+
+  defp valid_blocks?([]), do: true
+  defp valid_blocks?(_), do: false
+
+  defp valid_words?([word | words])
+       when is_integer(word) and word >= 0 and word < bsl(1, @word_bits),
+       do: valid_words?(words)
+
+  defp valid_words?([]), do: true
+  defp valid_words?(_), do: false
+
   # The most items a block can hold on average at an error rate, and the number
   # of bits per item that allows it.
   defp best_load(error_rate) do
@@ -289,5 +332,22 @@ defmodule Probably.Bloom do
       end)
 
     sum
+  end
+
+  defimpl Collectable do
+    def into(bloom) do
+      {bloom,
+       fn
+         bloom, {:cont, item} -> Probably.Bloom.add(bloom, item)
+         bloom, :done -> bloom
+         _bloom, :halt -> :ok
+       end}
+    end
+  end
+
+  defimpl Inspect do
+    def inspect(bloom, _opts) do
+      "#Probably.Bloom<bits: #{bloom.blocks * 896}, hashes: #{bloom.hashes}>"
+    end
   end
 end

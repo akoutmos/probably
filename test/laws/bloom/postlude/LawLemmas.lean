@@ -1,6 +1,6 @@
 module
 
-public import BloomLemmas
+public import SimpleLemmas
 public import Elixir.Probably.BloomLawsTest
 
 @[expose] public section
@@ -57,6 +57,42 @@ theorem from_list_returns {n k : Nat} (size : Size n k) (items : List Term) :
   have added := add_all_returns size items noBits
   rw [orBits_comm, orBits_none] at added
   simp [«from_list/3», sized_returns size, added]
+
+theorem filter_eq (blocks hashes t : Term) : «filter/3» blocks hashes t =
+    .ok (.map [(.atom "__struct__", .atom "Elixir.Probably.Bloom"), (.atom "blocks", blocks),
+      (.atom "hashes", hashes), (.atom "tree", t)]) := rfl
+
+theorem filter_valid {blocks hashes t : Term}
+    (valid : «filter?/3» blocks hashes t = .ok Term.true) :
+    ∃ (n k : Nat) (w : Bits), blocks = .integer n ∧ hashes = .integer k ∧
+      t = tree w (level n) 0 n ∧ Size n k ∧ Good w := good_of_valid valid
+
+/-- A second filter of the same size. -/
+theorem another {n k : Nat} {t : Term}
+    (valid : «filter?/3» (.integer n) (.integer k) t = .ok Term.true) :
+    ∃ w : Bits, t = tree w (level n) 0 n ∧ Good w := by
+  obtain ⟨n', k', w, sameN, _, rfl, _, good⟩ := filter_valid valid
+  injection sameN with sameN
+  obtain rfl : n = n' := by omega
+  exact ⟨w, rfl, good⟩
+
+theorem two_filters {blocks hashes a b : Term}
+    (valid : Except.andAlso («filter?/3» blocks hashes a) («filter?/3» blocks hashes b) true =
+      .ok Term.true) :
+    ∃ (n k : Nat) (w v : Bits), blocks = .integer n ∧ hashes = .integer k ∧
+      a = tree w (level n) 0 n ∧ b = tree v (level n) 0 n ∧ Size n k ∧ Good w ∧ Good v := by
+  obtain ⟨validA, validB⟩ := (Except.andAlso_eq_true _ _ _).mp valid
+  obtain ⟨n, k, w, rfl, rfl, rfl, size, goodW⟩ := filter_valid validA
+  obtain ⟨v, rfl, goodV⟩ := another validB
+  exact ⟨n, k, w, v, rfl, rfl, rfl, rfl, size, goodW, goodV⟩
+
+theorem bits_of_member {n k : Nat} (size : Size n k) {w : Bits} {item : Term}
+    (member : «member?/2» (filter n k w) item = .ok Term.true) :
+    orBits w (itemBits n k item) = w := by
+  obtain ⟨answer, returned, means⟩ := member_returns size w item
+  cases answer with
+  | true => exact means.mp rfl
+  | false => rw [returned] at member; simp at member
 
 theorem append_cons (left right : List Term) (item : Term) :
     Erlang.erlang.«++/2» (Term.list left) (.cons item (Term.list right)) =

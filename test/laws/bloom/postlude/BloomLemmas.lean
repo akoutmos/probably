@@ -39,6 +39,10 @@ theorem orBits_none (a : Bits) : orBits a noBits = a := by funext i; exact orBlo
 theorem absorb (a b c : Bits) : orBits (orBits a (orBits b c)) b = orBits a (orBits b c) := by
   rw [orBits_assoc, orBits_comm (orBits b c) b, ← orBits_assoc b b c, orBits_self]
 
+theorem keep {a b : Bits} (has : orBits a b = a) (more : Bits) :
+    orBits (orBits a more) b = orBits a more := by
+  rw [orBits_assoc, orBits_comm more b, ← orBits_assoc, has]
+
 /-- Replace what a function returns at one place. -/
 def update (f : Nat → α) (i : Nat) (v : α) : Nat → α := fun j => if j = i then v else f j
 
