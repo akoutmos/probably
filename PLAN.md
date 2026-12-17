@@ -3,7 +3,7 @@
 Where this project stands, what was decided and why, and what comes next. Written on
 2026-12-16 as a handoff, so it assumes no knowledge of the conversation it came from.
 
-`README.md` is for users of the library. This file is for whoever builds it.
+`README.md` and `guides` are for users of the library. This file is for whoever builds it.
 
 ## Goal
 

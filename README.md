@@ -1,51 +1,65 @@
 # Probably
 
-Probabilistic data structures in pure Elixir, with the parts that can be proven, proven.
+<p align="center">
+  Answer questions about millions of items in a fraction of the memory. In pure Elixir, with proofs.
+</p>
 
-| Question | Use |
-|---|---|
-| How many distinct items were there? | `Probably.HLL` |
-| Have I seen this item? | `Probably.Bloom` |
-| How often was this item added? | `Probably.CountMin` |
-| How similar are these two sets? | `Probably.MinHash` |
-| Which items were added most often? | `Probably.MisraGries` |
+<p align="center">
+  <a href="https://hex.pm/packages/probably">
+    <img alt="Hex.pm" src="https://img.shields.io/hexpm/v/probably?style=for-the-badge">
+  </a>
 
-```elixir
-alias Probably.{Bloom, CountMin, HLL, MinHash, MisraGries}
+  <a href="https://github.com/akoutmos/probably/actions">
+    <img alt="GitHub Workflow Status (master)" src="https://img.shields.io/github/actions/workflow/status/akoutmos/probably/main.yml?label=Build%20Status&style=for-the-badge&branch=master">
+  </a>
 
-monday = HLL.new() |> HLL.add_all(["ann", "bob", "cat"])
-tuesday = HLL.new() |> HLL.add_all(["bob", "dan"])
+  <a href="https://github.com/sponsors/akoutmos">
+    <img alt="Support the project" src="https://img.shields.io/badge/Support%20the%20project-%E2%9D%A4-lightblue?style=for-the-badge">
+  </a>
+</p>
 
-monday |> HLL.merge(tuesday) |> HLL.estimate()
-#=> 4
+<br>
 
-seen = Bloom.new(1_000_000, 0.01) |> Bloom.add_all(["ann", "bob"])
+To count the distinct visitors of a site exactly, you have to remember every one of them. A `MapSet`
+of a million short ids takes 62 MB. A HyperLogLog answers the same question from 16 KB, and is
+typically off by 0.8%. It fits in a database column, and the sketches of seven days merge into the
+one of the week.
 
-Bloom.member?(seen, "ann")
-#=> true, always: an item that was added is never missed
-Bloom.member?(seen, "cat")
-#=> false, but wrongly true for 1% of items once the filter holds a million
+Structures like that are called sketches. Probably has five:
 
-views = CountMin.new() |> CountMin.add("/home", 120) |> CountMin.add("/about", 3)
+| Question | Sketch | Size | How far off |
+|---|---|---|---|
+| How many distinct items were there? | `Probably.HLL` | 16 KB | Typically by 0.8% |
+| Have I seen this item? | `Probably.Bloom` | 1.2 MB for a million items | "No" is always right, but 1% of items that were not added get a "yes" |
+| How often was this item added? | `Probably.CountMin` | 95 KB | Never too low, and 99% of the time at most 0.1% of the total too high |
+| How similar are these two sets? | `Probably.MinHash` | 7 KB | Typically by up to 1.6 points |
+| Which items were added most often? | `Probably.MisraGries` | 200 items and their counts | Never too high, and at most 1% of the total too low |
 
-CountMin.estimate(views, "/home")
-#=> 120, never less, but more when items that share its counters add up
+These are the defaults. All of them can be made more accurate, or smaller.
 
-left = MinHash.new() |> MinHash.add_all(["ann", "bob", "cat"])
-right = MinHash.new() |> MinHash.add_all(["bob", "cat", "dan"])
+- **Proven, not only tested.** That a Bloom filter never misses an item, for example, is
+  [proven for every input](guides/proofs.md), from the compiled code.
+- **Made to be merged.** Build sketches per day, per process or per node, and combine them later.
+- **Made to be stored.** There is a binary format with a checksum, and an Ecto type for each sketch.
+  Adding to a stored sketch loses nothing when many processes do it at once.
+- **Pure Elixir.** No dependencies, and no NIFs to compile or to crash the VM.
 
-MinHash.similarity(left, right)
-#=> 0.5, as two of the four names are in both. With large sets it is typically off by up to 0.016
+## Contents
 
-pages = MisraGries.new(100) |> MisraGries.add_all(["/home", "/about", "/home"])
-
-MisraGries.top(pages, 1)
-#=> [{"/home", 2}], never too high, and too low by at most 1/101 of everything added
-```
+- [Installation](#installation)
+- [Level Up Your Elixir Skills!](#level-up-your-elixir-skills)
+- [The sketches](#the-sketches)
+- [Adding many items](#adding-many-items)
+- [Storing sketches](#storing-sketches)
+- [What is proven](#what-is-proven)
+- [Performance](#performance)
+- [Development](#development)
+- [Attribution](#attribution)
 
 ## Installation
 
-Add `probably` to the dependencies in `mix.exs`. It needs Elixir 1.18 or later, and nothing else:
+[Available in Hex](https://hex.pm/packages/probably), the package can be installed by adding
+`probably` to your list of dependencies in `mix.exs`. It requires Elixir 1.18 or later.
 
 ```elixir
 def deps do
@@ -55,73 +69,161 @@ def deps do
 end
 ```
 
-The types for database columns are there when you also depend on `ecto` 3.13 or later. PostgreSQL is the
-only supported database, as it is the only one they are tested with.
+Documentation can be found at [https://hexdocs.pm/probably](https://hexdocs.pm/probably).
+
+The types for database columns are there when you also depend on `ecto` 3.13 or later. PostgreSQL is
+the only supported database, as it is the only one they are tested with.
 
 Until 1.0, a minor version may change the API, and the [changelog](CHANGELOG.md) will say so. Stored
 sketches stay readable.
 
-## What is proven and what is tested
+## Level Up Your Elixir Skills!
 
-The laws in `test/laws` are checked by [Lynx](https://github.com/josevalim/lynx), which
-translates the compiled code to Lean and verifies a proof about it. They hold for every input,
-not for a sample.
+Everything I have learned building production Elixir systems ends up in one of
+two places: an open source library on [Hex](https://hex.pm/users/akoutmos), or a
+book. The libraries are free and will stay that way. The books are what let me
+keep writing them.
 
-| Proven for each sketch | Law |
-|---|---|
-| Merging shards gives exactly the sketch of all the items, in any order [1] | `sharding_is_exact`, `order_is_irrelevant` |
-| Merging is commutative and associative [1] | `merge_commutes`, `merge_associates` |
-| Adding or merging again changes nothing [2] | `adding_twice_changes_nothing`, `merge_is_idempotent` |
-| New sketches are valid, and adding and merging keep them so | `new_is_valid`, `add_stays_valid`, `merge_stays_valid` |
-| Decoding an encoded sketch returns the same sketch, also in an Ecto column | `*_round_trips`, `ecto_*_round_trips` |
-| Decoding any term returns a valid sketch or an error, and never raises | `decoding_never_raises` |
-| Neither does loading a column, which never gives a sketch of another kind | `ecto_load_never_raises` |
+If this library has been useful to you, picking up one of my books is the best
+way to support this library and the many others that I maintain. You'll also
+gain knowledge that took me years to attain!
 
-1. Not for Misra-Gries. Its counts depend a little on the order. What holds in any order, and after
-   any merges, is its guarantee below. `merge_commutes` does hold.
-2. Not for Count-Min and Misra-Gries, which count.
+<p align="center">
+  <a target="_blank" href="https://financialelixir.dev"><img src="images/elixir_for_finance.png" width="180" /></a>
+  <a target="_blank" href="https://elixirpatterns.dev"><img src="images/elixir_patterns.png" width="180" /></a>
+  <a target="_blank" href="https://programmingnerves.dev"><img src="images/programming_nerves.png" width="180" /></a>
+  <a target="_blank" href="https://pragprog.com/titles/passweather/build-a-weather-station-with-elixir-and-nerves"><img
+  src="images/weather_station.png" width="180" /></a>
+</p>
 
-| Proven for one sketch | Law |
-|---|---|
-| **HyperLogLog:** each register holds exactly the highest rank of the items that pick it | `registers_hold_the_highest_rank` |
-| **Bloom:** there are no false negatives | `no_false_negatives`, `adding_keeps_members`, `merging_keeps_members` |
-| An item is a member exactly when all its bits were set | `members_have_their_bits_set` |
-| **Count-Min:** an estimate is never less than the true count, nor more than the total | `never_undercounts`, `merging_never_undercounts`, `adding_others_never_lowers`, `never_exceeds_the_total` |
-| It is exactly the lowest, over all rows, of how many items share a counter there | `estimates_are_the_lowest_count` |
-| Adding an amount raises the item's own estimate by exactly that | `adding_raises_the_estimate_exactly`, `amounts_add_up` |
-| **MinHash:** sets with the same items have equal sketches, which are fully similar | `same_items_make_the_same_sketch`, `a_sketch_is_fully_similar_to_itself` |
-| A similarity is exactly the share of slots that are the same, from 0 to 1, and the same both ways | `similarity_is_the_share_of_equal_slots`, `similarity_is_between_zero_and_one`, `similarity_goes_both_ways` |
-| Each slot holds exactly the highest value of its items | `slots_hold_the_highest_value` |
-| **Misra-Gries:** a count is never too high, and too low by at most the error | `never_overcounts`, `undercounts_by_at_most_the_error` |
-| So it stays after adding and merging, in any order | `adding_keeps_counts_right`, `merging_keeps_counts_right` |
-| The error is at most a `size + 1`th of the total, which is exact | `the_error_is_a_small_share_of_the_total`, `the_total_is_exact`, `merging_adds_the_totals` |
-| Every item that makes up more than that is in the top | `frequent_items_are_in_the_top` |
-| The top is in order, has the estimates, and leaves out nothing higher | `the_top_is_in_order`, `the_top_has_the_estimates`, `nothing_left_out_is_higher` |
+**[Elixir For Finance](https://www.financialelixir.dev)** — Learn how to
+navigate markets and trading without leaving the BEAM. Livebook for exploration,
+Explorer for dataframes, VegaLite for visualizations. This book goes through it
+all!
 
-| Tested, not proven | Why |
-|---|---|
-| How far off HyperLogLog, Count-Min and MinHash are, and how often a Bloom filter is wrong | Statements about random hashes, so they are measured |
-| That concurrent merges lose nothing | Depends on the database's locks, so it runs against PostgreSQL |
+**[Elixir Patterns](https://elixirpatterns.dev)** — The essential BEAM handbook
+for the busy developer. The patterns and mental models covered in this book
+teach you how to build scalable systems that can handle whatever production
+throws at them.
 
-A proof is only as good as Lynx's model of the Erlang runtime, and it says nothing about speed or
-memory. Proofs are also tied to the compiled code: a harmless refactor, or a new Elixir or OTP
-release, can need a proof to be adjusted.
+**[Programming Nerves](https://www.programmingnerves.dev/)** — The best place to
+start if you are looking to get your own hardware projects up and running with
+Elixir and Nerves. I doubt you'll find a more fun and enjoyable hardware book
+out there!
 
-Counters go up to 2^56 - 1, over 72 quadrillion. Count-Min counters stop there, so an item counted
-more often is estimated at that. Misra-Gries raises when its total would get higher.
+**[Build a Weather Station with Elixir and Nerves](https://pragprog.com/titles/passweather/build-a-weather-station-with-elixir-and-nerves/)**
+— A project-based introduction to Nerves. Wire up the sensors, capture readings
+and then pipe the data into a time series database that can be visualized with
+Grafana.
+
+## The sketches
+
+All of them have `new`, `add`, `add_all` and `merge`. An item can be any term, except for
+`Probably.MisraGries`, which takes strings and integers. If a `MapSet` or a `COUNT(DISTINCT ...)` is
+fast and small enough for you, use that instead: it is exact.
+
+### HyperLogLog: how many distinct items?
+
+For unique visitors, devices or searches. Someone who visits on two days counts once in the total,
+which adding up the counts of both days would get wrong:
+
+```elixir
+iex> monday = Probably.HLL.new() |> Probably.HLL.add_all(["ann", "bob", "cat"])
+iex> tuesday = Probably.HLL.new() |> Probably.HLL.add_all(["bob", "dan"])
+iex> monday |> Probably.HLL.merge(tuesday) |> Probably.HLL.estimate()
+4
+```
+
+### Bloom filter: have I seen this item?
+
+For skipping work that was already done, or a lookup that would find nothing. Say how many items to
+expect, and how often a "yes" may be wrong:
+
+```elixir
+iex> seen = Probably.Bloom.new(1_000_000, 0.01) |> Probably.Bloom.add_all(["ann", "bob"])
+iex> Probably.Bloom.member?(seen, "ann")
+true
+iex> Probably.Bloom.member?(seen, "cat")
+false
+```
+
+### Count-Min: how often was this item added?
+
+For counting more different things than you want to keep a counter for, when you know which ones to
+ask about. It suits items that make up a noticeable part of the total:
+
+```elixir
+iex> views = Probably.CountMin.new() |> Probably.CountMin.add("/home", 120)
+iex> views = views |> Probably.CountMin.add("/about", 3) |> Probably.CountMin.add("/home")
+iex> Probably.CountMin.estimate(views, "/home")
+121
+```
+
+### MinHash: how similar are these two sets?
+
+For finding customers who buy the same things, or pages with nearly the same text. The similarity is
+the number of items in both sets, divided by the number in either:
+
+```elixir
+iex> left = Probably.MinHash.new() |> Probably.MinHash.add_all(["ann", "bob", "cat"])
+iex> right = Probably.MinHash.new() |> Probably.MinHash.add_all(["bob", "cat", "dan"])
+iex> Probably.MinHash.similarity(left, right)
+0.5
+```
+
+### Misra-Gries: which items were added most often?
+
+For top pages, busiest customers or noisiest errors, without knowing beforehand which they are. It
+relies on no chance at all: every item that makes up more than 1% of the total is in there.
+
+```elixir
+iex> pages = Probably.MisraGries.new(100)
+iex> pages = Probably.MisraGries.add_all(pages, ["/home", "/about", "/home", "/jobs", "/home"])
+iex> Probably.MisraGries.top(pages, 2)
+[{"/home", 3}, {"/about", 1}]
+```
+
+## Adding many items
+
+Sketches are collectable, so `Enum.into/2` adds a stream of any length:
+
+```elixir
+File.stream!("visitors.txt")
+|> Stream.map(&String.trim/1)
+|> Enum.into(Probably.HLL.new())
+```
+
+As they merge, the work can also be split up. This reads many files at once, and returns the same
+sketch as reading them one by one:
+
+```elixir
+Path.wildcard("visitors/*.txt")
+|> Task.async_stream(
+  fn path ->
+    File.stream!(path) |> Stream.map(&String.trim/1) |> Enum.into(Probably.HLL.new())
+  end,
+  timeout: :infinity
+)
+|> Enum.reduce(Probably.HLL.new(), fn {:ok, part}, all -> Probably.HLL.merge(all, part) end)
+```
+
+Only sketches of the same size merge, so make them with the same arguments.
 
 ## Storing sketches
 
 `Probably.Codec` turns any sketch into a binary and back, with a checksum and a version:
 
 ```elixir
-binary = Probably.Codec.encode(seen)
-{:ok, ^seen} = Probably.Codec.decode(binary)
+iex> sketch = Probably.HLL.new() |> Probably.HLL.add("ann")
+iex> binary = Probably.Codec.encode(sketch)
+iex> Probably.Codec.decode(binary) == {:ok, sketch}
+true
 ```
 
 ### With Ecto
 
-Sketches can be columns of their own. Each has an Ecto type, whose options are the arguments of `new`:
+Sketches can be columns of their own. Each has an Ecto type, whose options are the arguments of
+`new`. In the migration, all are a plain `:binary`:
 
 ```elixir
 schema "daily_stats" do
@@ -134,27 +236,65 @@ schema "daily_stats" do
 end
 ```
 
-All columns are a plain `:binary`. To add to a stored sketch, build one of the same size and merge
-it. The row is locked while merging, and created first if needed:
+To add to a stored sketch, build one of the same size and merge it. The row is locked while merging,
+and created first if needed:
 
 ```elixir
-seen = Bloom.new(100_000, 0.01) |> Bloom.add_all(event_ids)
+visitors = Probably.HLL.add_all(Probably.HLL.new(), user_ids)
 
 {:ok, stats} =
-  Probably.Ecto.merge(Repo, %DailyStats{day: today}, :seen_events, seen, conflict_target: :day)
-
-Bloom.member?(stats.seen_events, event_id)
+  Probably.Ecto.merge(Repo, %DailyStats{day: today}, :visitors, visitors, conflict_target: :day)
 ```
 
-Loading a sketch, adding to it and saving it with `Repo.update/2` loses items when two processes
-do it at once. `test/probably/ecto_test.exs` shows it happening. In a Bloom filter that means
-missing items that were added, so always use `merge/5`.
+The visitors of a whole week are then one query and a merge away:
 
-A retried merge does no harm, with two exceptions: Count-Min and Misra-Gries count the same items
-again.
+```elixir
+from(s in DailyStats, where: s.day >= ^monday and not is_nil(s.visitors), select: s.visitors)
+|> Repo.all()
+|> Enum.reduce(Probably.HLL.new(), &Probably.HLL.merge/2)
+|> Probably.HLL.estimate()
+```
 
-A Bloom filter takes about 1.2 bytes per expected item at 1%, and each merge rewrites all of it.
-Prefer a row per day or per customer to one large filter.
+Three things to know:
+
+- **Always use `merge/5`.** Loading a sketch, adding to it and saving it with `Repo.update/2` loses
+  items when two processes do it at once. In a Bloom filter that means missing items that were added.
+- **A merge can be retried, with two exceptions.** Count-Min and Misra-Gries count the same items
+  again.
+- **Each merge rewrites the whole column.** Merge in batches, and prefer a row per day or per customer
+  to one large Bloom filter.
+
+## What is proven
+
+The laws of this library are checked by [Lynx](https://github.com/josevalim/lynx), which translates
+the compiled code to Lean and verifies a proof about it. They hold for every input, not for a sample.
+Among them:
+
+- Merging gives exactly the sketch of all the items, in any order, for all but Misra-Gries.
+- A Bloom filter has no false negatives.
+- A Count-Min estimate is never too low, and a Misra-Gries one never too high.
+- Misra-Gries is too low by at most its error, and finds every item that is frequent enough.
+- Decoding an encoded sketch returns the same sketch. Decoding anything else returns an error or a
+  valid sketch, and never raises.
+
+How far off the other estimates are is a statement about random hashes. That is tested against what
+the theory promises, not proven. [What is proven](guides/proofs.md) lists all 81 laws, and what they
+do not cover.
+
+## Performance
+
+With a million short strings and the default sizes, on an Apple M5 Pro. Adding and asking include the
+time to hash an item:
+
+| Sketch | Add an item | Ask | Merge | Encode | Decode |
+|---|---|---|---|---|---|
+| HyperLogLog | 0.07 µs | 270 µs | 190 µs | 7 µs | 23 µs |
+| Bloom filter, for a million items at 1% | 0.24 µs | 0.07 µs | 1,200 µs | 1,700 µs | 7,300 µs |
+| Count-Min | 0.22 µs | 0.07 µs | 120 µs | 100 µs | 230 µs |
+| MinHash | 0.04 µs | 2.5 µs | 6 µs | 7 µs | 16 µs |
+| Misra-Gries | 0.12 µs | 7 µs for the top 10 | 8 µs | 8 µs | 6 µs |
+
+Run `mix run bench/hll.exs`, or any of the others in `bench`, for those of your machine.
 
 ## Development
 
@@ -174,6 +314,26 @@ mix test --only laws           # proofs
 mix run bench/hll.exs          # timings, and others in bench
 DATABASE_URL=ecto://postgres:postgres@localhost/probably_test mix test   # everything
 ```
+
+## Attribution
+
+The sketches are implementations of, or variations on:
+
+- **HyperLogLog:** Flajolet, Fusy, Gandouet and Meunier, "HyperLogLog: the analysis of a near-optimal
+  cardinality estimation algorithm" (2007), with the estimator of Otmar Ertl, "New cardinality
+  estimation algorithms for HyperLogLog sketches" (2017)
+- **Bloom filter:** Burton H. Bloom, "Space/time trade-offs in hash coding with allowable errors"
+  (1970), split in blocks as by Putze, Sanders and Singler, "Cache-, hash- and space-efficient Bloom
+  filters" (2007)
+- **Count-Min:** Cormode and Muthukrishnan, "An improved data stream summary: the count-min sketch and
+  its applications" (2005)
+- **MinHash:** Andrei Broder, "On the resemblance and containment of documents" (1997), in the variant
+  of Li, Owen and Zhang, "One permutation hashing" (2012)
+- **Misra-Gries:** Misra and Gries, "Finding repeated elements" (1982), merged as by Agarwal, Cormode,
+  Huang, Phillips, Wei and Yi, "Mergeable summaries" (2012)
+
+The proofs are possible thanks to [Lynx](https://github.com/josevalim/lynx) and
+[Lean](https://lean-lang.org).
 
 ## License
 

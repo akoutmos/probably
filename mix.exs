@@ -29,7 +29,8 @@ defmodule Probably.MixProject do
 
   defp package do
     [
-      files: ~w(lib mix.exs .formatter.exs README.md LICENSE CHANGELOG.md VERSION),
+      # hex.pm shows the README from the package, so the images it references are packaged too
+      files: ~w(lib images mix.exs .formatter.exs README.md LICENSE CHANGELOG.md VERSION),
       licenses: ["MIT"],
       maintainers: ["Alex Koutmos"],
       links: %{
@@ -45,7 +46,9 @@ defmodule Probably.MixProject do
       main: "readme",
       # Releases are tagged with their version, such as 0.1.0
       source_ref: project_version(),
-      extras: ["README.md", "CHANGELOG.md", "LICENSE"],
+      # The README references its images as images/..., which works on GitHub, hex.pm and in the docs
+      assets: %{"images" => "images"},
+      extras: ["README.md", "guides/proofs.md", "CHANGELOG.md", "LICENSE"],
       groups_for_modules: [
         Sketches: [
           Probably.HLL,
