@@ -16,7 +16,7 @@ alias Probably.{Bloom, CountMin, HLL, MinHash, MisraGries}
 monday = HLL.new() |> HLL.add_all(["ann", "bob", "cat"])
 tuesday = HLL.new() |> HLL.add_all(["bob", "dan"])
 
-monday |> HLL.merge(tuesday) |> HLL.estimate() |> round()
+monday |> HLL.merge(tuesday) |> HLL.estimate()
 #=> 4
 
 seen = Bloom.new(1_000_000, 0.01) |> Bloom.add_all(["ann", "bob"])
@@ -42,6 +42,24 @@ pages = MisraGries.new(100) |> MisraGries.add_all(["/home", "/about", "/home"])
 MisraGries.top(pages, 1)
 #=> [{"/home", 2}], never too high, and too low by at most 1/101 of everything added
 ```
+
+## Installation
+
+Add `probably` to the dependencies in `mix.exs`. It needs Elixir 1.18 or later, and nothing else:
+
+```elixir
+def deps do
+  [
+    {:probably, "~> 0.1.0"}
+  ]
+end
+```
+
+The types for database columns are there when you also depend on `ecto` 3.13 or later. PostgreSQL is the
+only supported database, as it is the only one they are tested with.
+
+Until 1.0, a minor version may change the API, and the [changelog](CHANGELOG.md) will say so. Stored
+sketches stay readable.
 
 ## What is proven and what is tested
 
@@ -103,16 +121,16 @@ binary = Probably.Codec.encode(seen)
 
 ### With Ecto
 
-Sketches can be columns of their own:
+Sketches can be columns of their own. Each has an Ecto type, whose options are the arguments of `new`:
 
 ```elixir
 schema "daily_stats" do
   field :day, :date
-  field :visitors, Probably.Ecto, sketch: Probably.HLL, precision: 14
-  field :seen_events, Probably.Ecto, sketch: Probably.Bloom, items: 100_000, error_rate: 0.01
-  field :page_views, Probably.Ecto, sketch: Probably.CountMin, error: 0.001, confidence: 0.99
-  field :buyers, Probably.Ecto, sketch: Probably.MinHash, slots: 1_024
-  field :top_pages, Probably.Ecto, sketch: Probably.MisraGries, size: 100
+  field :visitors, Probably.HLL.Ecto, precision: 14
+  field :seen_events, Probably.Bloom.Ecto, items: 100_000, error_rate: 0.01
+  field :page_views, Probably.CountMin.Ecto, error: 0.001, confidence: 0.99
+  field :buyers, Probably.MinHash.Ecto, slots: 1_024
+  field :top_pages, Probably.MisraGries.Ecto, size: 100
 end
 ```
 
@@ -153,7 +171,7 @@ compiles Lynx's Lean code, which takes a few minutes. Users of the library need 
 ```console
 mix test --exclude laws        # fast tests
 mix test --only laws           # proofs
-mix run bench/bloom.exs        # timings, and others in bench
+mix run bench/hll.exs          # timings, and others in bench
 DATABASE_URL=ecto://postgres:postgres@localhost/probably_test mix test   # everything
 ```
 

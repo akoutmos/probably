@@ -4,22 +4,81 @@ defmodule Probably.MixProject do
   # Compiling Lynx needs Lean, and takes minutes the first time. LAWS=0 leaves it
   # out, for running only the tests in test/probably.
   @laws System.get_env("LAWS") != "0"
+  @source_url "https://github.com/akoutmos/probably"
 
   def project do
     [
       app: :probably,
-      version: "0.1.0-dev",
+      version: project_version(),
       elixir: "~> 1.18",
       elixirc_paths: elixirc_paths(Mix.env()),
       # Compiled apps know their dependencies, so the two cannot share a folder.
       build_path: if(@laws, do: "_build", else: "_build/without_laws"),
-      deps: deps(),
+      name: "Probably",
       description: "Probabilistic data structures in pure Elixir, with proofs",
-      package: [licenses: ["MIT"]]
+      source_url: @source_url,
+      homepage_url: "https://hex.pm/packages/probably",
+      deps: deps(),
+      package: package(),
+      docs: docs(),
+      dialyzer: dialyzer()
     ]
   end
 
   def application, do: [extra_applications: [:logger]]
+
+  defp package do
+    [
+      files: ~w(lib mix.exs .formatter.exs README.md LICENSE CHANGELOG.md VERSION),
+      licenses: ["MIT"],
+      maintainers: ["Alex Koutmos"],
+      links: %{
+        "GitHub" => @source_url,
+        "Changelog" => @source_url <> "/blob/master/CHANGELOG.md",
+        "Sponsor" => "https://github.com/sponsors/akoutmos"
+      }
+    ]
+  end
+
+  defp docs do
+    [
+      main: "readme",
+      # Releases are tagged with their version, such as 0.1.0
+      source_ref: project_version(),
+      extras: ["README.md", "CHANGELOG.md", "LICENSE"],
+      groups_for_modules: [
+        Sketches: [
+          Probably.HLL,
+          Probably.Bloom,
+          Probably.CountMin,
+          Probably.MinHash,
+          Probably.MisraGries
+        ],
+        Ecto: [
+          Probably.Ecto,
+          Probably.HLL.Ecto,
+          Probably.Bloom.Ecto,
+          Probably.CountMin.Ecto,
+          Probably.MinHash.Ecto,
+          Probably.MisraGries.Ecto
+        ],
+        "Storage and hashing": [Probably.Codec, Probably.Hash]
+      ]
+    ]
+  end
+
+  defp dialyzer do
+    [
+      plt_add_apps: [:ecto],
+      plt_file: {:no_warn, "priv/plts/dialyzer.plt"}
+    ]
+  end
+
+  defp project_version do
+    "VERSION"
+    |> File.read!()
+    |> String.trim()
+  end
 
   defp elixirc_paths(:test), do: ["lib", "test/support"]
   defp elixirc_paths(_), do: ["lib"]
@@ -31,7 +90,11 @@ defmodule Probably.MixProject do
 
       # In dev too, because .formatter.exs imports its rules.
       {:ecto_sql, "~> 3.13", only: [:dev, :test]},
-      {:postgrex, "~> 0.20", only: :test}
+      {:postgrex, "~> 0.20", only: :test},
+      {:ex_doc, "~> 0.40", only: :dev, runtime: false},
+      {:doctor, "~> 0.23", only: :dev, runtime: false},
+      {:credo, "~> 1.7", only: :dev, runtime: false},
+      {:dialyxir, "~> 1.4", only: :dev, runtime: false}
     ] ++ lynx()
   end
 
