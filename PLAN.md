@@ -25,6 +25,7 @@ Made by the owner:
 - Sketches can be Ecto columns.
 - Stored sketches are updated through a helper, `Probably.Ecto.merge`, that locks the row.
 - Merging happens in Elixir, not in SQL, so that Lynx covers as much as possible.
+- HyperLogLog stays for the first release, rather than UltraLogLog. Decided on 2026-12-17, see Later.
 
 Made while building, and open to change:
 
@@ -215,6 +216,12 @@ The second sketch is the time to do this, not before.
 ### Later
 
 - KLL, reservoir sampling, IBLT, cuckoo and binary fuse filters.
+- [UltraLogLog](https://github.com/dynatrace-research/ultraloglog-paper), next to HLL and with a number
+  of its own in the storage format. It also takes a byte per register, but is off by `0.78 / sqrt(m)`
+  instead of `1.04 / sqrt(m)`, so 8 KB do what takes HLL 16 KB. A prototype confirmed that, and merged
+  about as fast. In PostgreSQL the gain is small: it compresses HLL to 9.5 KB, and UltraLogLog not at
+  all. The estimate is more complex, and its floats are not covered by proofs. Worth it for sketches
+  kept in memory or sent around.
 - An `:atomics` backend for concurrent writers. Lynx models atomics and explores interleavings,
   so a lock-free filter could be proven safe. Never store one directly: it changes in place, so
   Ecto compares a reference with itself and skips the update. Convert it to an immutable sketch
