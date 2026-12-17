@@ -1,6 +1,6 @@
 module
 
-public import HLLLemmas
+public import SimpleLemmas
 public import Elixir.Probably.HLLLawsTest
 
 @[expose] public section

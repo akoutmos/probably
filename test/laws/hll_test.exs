@@ -11,12 +11,61 @@ defmodule Probably.HLLLawsTest do
 
   defp precision?(p), do: is_integer(p) and p >= 4 and p <= 16
 
+  # What a HyperLogLog sketch is: the low bits of a hash pick a register, which
+  # holds the highest rank of the items that picked it. The rank is one more than
+  # the number of zeros before the first one in the other bits. This is `HLL`
+  # without binaries or masks.
+  defp highest_rank(_p, _register, []), do: 0
+
+  defp highest_rank(p, register, [item | items]) do
+    hash = Probably.Hash.hash(item)
+    registers = power(p)
+    others = highest_rank(p, register, items)
+
+    if rem(hash, registers) == register,
+      do: max(others, zeros(div(hash, registers), 58 - p) + 1),
+      else: others
+  end
+
+  defp power(0), do: 1
+  defp power(p), do: 2 * power(p - 1)
+
+  defp zeros(_bits, 0), do: 0
+
+  defp zeros(bits, left),
+    do: if(rem(bits, 2) == 1, do: 0, else: 1 + zeros(div(bits, 2), left - 1))
+
+  defp register(%HLL{registers: registers}, index), do: :binary.at(registers, index)
+
+  defp register?(p, index), do: is_integer(index) and index >= 0 and index < power(p)
+
   laws "HyperLogLog" do
     postlude ["items/lemmas", "hll/lemmas", "hll/postlude"]
 
     # Reached only when two precisions differ, which the laws rule out.
     cutoff(&ArgumentError.exception/1)
     termination_suffix &HLL.rank/3, ~LEAN"partial_fixpoint"
+    termination_suffix &__MODULE__.power/1, ~LEAN"partial_fixpoint"
+    termination_suffix &__MODULE__.zeros/2, ~LEAN"partial_fixpoint"
+
+    law registers_hold_the_highest_rank(p, items, index),
+      requires: precision?(p) and proper_list?(items) and register?(p, index),
+      ensures: register(from_list(p, items), index) === highest_rank(p, index, items),
+      proof: ~LEAN"""
+      open HLLProof in
+      obtain ⟨front, validIndex⟩ := (Lynx.Except.andAlso_eq_true _ _ _).mp requires
+      obtain ⟨validP, validItems⟩ := (Lynx.Except.andAlso_eq_true _ _ _).mp front
+      obtain ⟨n, rfl, low, high⟩ := precision validP
+      obtain ⟨items, rfl⟩ := ItemsProof.proper_list validItems
+      obtain ⟨i, rfl, within⟩ := register_valid validIndex
+      obtain ⟨out, inside, added, holds⟩ :=
+        add_all_register low high within items _ (zeros_good n low high).length
+      have empty : ((List.replicate (2 ^ n) (0 : UInt8)).getD i 0).toNat = 0 := by
+        simp [List.getD_eq_getElem?_getD, within]
+      rw [empty, Nat.zero_max] at holds
+      simp [«registers_hold_the_highest_rank:ensures/3», «from_list/2», new_returns n low high,
+        added, register_returns inside, holds, highest_rank_returns high]
+      """
 
     law sharding_is_exact(p, xs, ys),
       requires: precision?(p) and proper_list?(xs) and proper_list?(ys),
@@ -97,6 +146,15 @@ defmodule Probably.HLLLawsTest do
       obtain ⟨n, bytes, rfl, rfl, good⟩ := sketch_valid requires
       have merged := merge_returns n bytes bytes rfl
       simp [«merge_is_idempotent:ensures/2», sketch_eq, merged, join_self]
+      """
+
+    law new_is_valid(p),
+      requires: precision?(p),
+      ensures: HLL.valid?(HLL.new(p)),
+      proof: ~LEAN"""
+      open HLLProof in
+      obtain ⟨n, rfl, low, high⟩ := precision requires
+      simp [«new_is_valid:ensures/1», new_returns n low high, valid_of_good (zeros_good n low high)]
       """
 
     law add_stays_valid(p, registers, item),

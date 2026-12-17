@@ -116,26 +116,40 @@ theorem merge_returns (n : Int) (left right : List UInt8) (same : left.length = 
 
 /-! Adding items. -/
 
-theorem rank_returns (bits : Int) (left rank : Nat) :
-    ∃ k : Nat, «rank/3» (.integer bits) (.integer left) (.integer rank) = .ok (.integer k) ∧
-      k ≤ rank + left := by
-  induction left generalizing bits rank with
-  | zero => exact ⟨rank, by rw [«rank/3».eq_def]; simp, by omega⟩
+/-- The number of zeros before the first one, among the lowest `left` bits. -/
+def zeros (bits : Nat) : Nat → Nat
+  | 0 => 0
+  | left + 1 => if bits % 2 = 1 then 0 else 1 + zeros (bits / 2) left
+
+theorem zeros_bound (left : Nat) : ∀ bits, zeros bits left ≤ left := by
+  induction left with
+  | zero => intro _; exact Nat.le_refl _
+  | succ left ih => intro bits; have := ih (bits / 2); unfold zeros; split <;> omega
+
+theorem rank_returns (left : Nat) : ∀ bits rank : Nat,
+    «rank/3» (.integer bits) (.integer left) (.integer rank) =
+      .ok (.integer ((rank + zeros bits left : Nat) : Int)) := by
+  induction left with
+  | zero => intro bits rank; rw [«rank/3».eq_def]; simp [zeros]
   | succ left ih =>
-    obtain ⟨low, masked⟩ : ∃ low : Int,
-        Erlang.erlang.«band/2» (.integer bits) (.integer 1) = .ok (.integer low) := by
-      cases bits <;> exact ⟨_, rfl⟩
-    obtain ⟨next, shifted⟩ : ∃ next : Int,
-        Erlang.erlang.«bsr/2» (.integer bits) (.integer 1) = .ok (.integer next) := by
-      cases bits <;> exact ⟨_, rfl⟩
-    obtain ⟨k, returns, bound⟩ := ih next (rank + 1)
-    by_cases one : low = 1
-    · exact ⟨rank, by rw [«rank/3».eq_def]; simp [masked, one, show (0 : Int) < left + 1 by omega],
-        by omega⟩
-    · refine ⟨k, ?_, by omega⟩
-      rw [«rank/3».eq_def]
-      simp [masked, shifted, one, show (0 : Int) < left + 1 by omega]
-      simpa using returns
+    intro bits rank
+    have masked := Erlang.erlang.«band/2_mask» (bits : Int) 1 (by omega)
+    rw [show (2 ^ 1 - 1 : Int) = 1 by decide, show (2 ^ 1 : Int) = 2 by decide] at masked
+    have shifted : Erlang.erlang.«bsr/2» (.integer bits) (.integer 1) =
+        .ok (.integer ((bits / 2 : Nat) : Int)) := by
+      rw [show bits / 2 = bits >>> 1 from (Nat.shiftRight_eq_div_pow bits 1).symm]; rfl
+    have rest := ih (bits / 2) (rank + 1)
+    have odd : ((bits : Int) % 2 = 1) = (bits % 2 = 1) := by apply propext; omega
+    have fewer : ((left + 1 : Nat) : Int) - 1 = (left : Int) := by omega
+    have more : (rank : Int) + 1 = ((rank + 1 : Nat) : Int) := by omega
+    rw [«rank/3».eq_def]
+    by_cases one : bits % 2 = 1
+    · simp [masked, odd, one, zeros, show (0 : Int) < left + 1 by omega]
+    · simp only [Erlang.erlang.«>/2_integers», show (0 : Int) < ((left + 1 : Nat) : Int) by omega,
+        ite_true, Except.guard, Except.tryWith, masked, shifted, bind, Except.bind,
+        Erlang.erlang.«==/2_integers», odd, one, ite_false, Erlang.erlang.«-/2_integers»,
+        Erlang.erlang.«+/2_integers», fewer, more, rest, zeros]
+      simp [Term.true, Term.false, Nat.add_assoc]
 
 theorem part_returns (bytes : List UInt8) (i n : Nat) (within : i + n ≤ bytes.length) :
     Erlang.erlang.«binary_part/3» (bin bytes) (.integer i) (.integer n) =
@@ -170,43 +184,68 @@ theorem raise_returns (bytes : List UInt8) (i k : Nat) (within : i < bytes.lengt
     rfl
   · simp [lt]
 
+/-- The register that a hash picks. -/
+def picked (n h : Nat) : Nat := h % 2 ^ n
+/-- What a hash raises that register to. -/
+def rankOf (n h : Nat) : Nat := zeros (h / 2 ^ n) (58 - n) + 1
+
 /-- Adding a hash joins the registers with a unit that depends on the hash alone. -/
-theorem add_hash_returns (n h : Nat) (low : 4 ≤ n) (high : n ≤ 16) (small : h < 2 ^ 58) :
-    ∃ i : Nat, ∃ k : UInt8, i < 2 ^ n ∧ k.toNat ≤ 59 - n ∧ ∀ bytes : List UInt8,
-      bytes.length = 2 ^ n →
-        «add_hash/2» (sk (.integer n) (bin bytes)) (.integer h) =
-          .ok (sk (.integer n) (bin (join bytes (unit (2 ^ n) i k)))) := by
-  obtain ⟨k, ranked, bound⟩ := rank_returns ((h >>> n : Nat) : Int) (58 - n) 1
-  have byte : (UInt8.ofNat k).toNat = k := by simp [Nat.mod_eq_of_lt (show k < 256 by omega)]
+theorem add_hash_exact {n h : Nat} (low : 4 ≤ n) (high : n ≤ 16) (small : h < 2 ^ 58)
+    {bytes : List UInt8} (length : bytes.length = 2 ^ n) :
+    «add_hash/2» (sk (.integer n) (bin bytes)) (.integer h) =
+      .ok (sk (.integer n)
+        (bin (join bytes (unit (2 ^ n) (picked n h) (UInt8.ofNat (rankOf n h)))))) := by
+  have ranked := rank_returns (58 - n) (h / 2 ^ n) 1
+  have bound := zeros_bound (58 - n) (h / 2 ^ n)
   have index : h % 2 ^ n < 2 ^ n := Nat.mod_lt _ (Nat.two_pow_pos n)
-  refine ⟨h % 2 ^ n, UInt8.ofNat k, index, by omega, ?_⟩
-  intro bytes length
-  have raised := raise_returns bytes (h % 2 ^ n) k (by omega) (by omega)
+  rw [Nat.add_comm, show zeros (h / 2 ^ n) (58 - n) + 1 = rankOf n h from rfl] at ranked
+  have raised := raise_returns bytes (picked n h) (rankOf n h) (by unfold picked; omega)
+    (by unfold rankOf; omega)
   rw [length] at raised
+  generalize rankOf n h = rank at *
   have mask : Erlang.erlang.«band/2» (.integer h) (.integer (2 ^ n - 1)) =
       .ok (.integer ((h % 2 ^ n : Nat) : Int)) := by
     rw [Erlang.erlang.«band/2_mask» h n (by omega)]; simp
   have shifted : Erlang.erlang.«bsr/2» (.integer h) (.integer n) =
-      .ok (.integer ((h >>> n : Nat) : Int)) := rfl
+      .ok (.integer ((h / 2 ^ n : Nat) : Int)) := by
+    rw [← Nat.shiftRight_eq_div_pow]; rfl
   have width : (58 - n : Int) = ((58 - n : Nat) : Int) := by omega
   have small' : (h : Int) < 288230376151711744 := by omega
   simp only [Int.cast_ofNat_Int] at ranked
+  unfold picked at *
   unfold «add_hash/2»
   simp [Term.getMapKeys, show (4 : Int) ≤ n by omega, show (n : Int) ≤ 16 by omega, small',
     bsl_one]
   simp only [mask, shifted, width, bind, Except.bind, ranked, raised]
+
+theorem rankOf_byte {n : Nat} (low : 4 ≤ n) (high : n ≤ 16) (h : Nat) :
+    (UInt8.ofNat (rankOf n h)).toNat = rankOf n h ∧ rankOf n h ≤ 59 - n := by
+  have bound := zeros_bound (58 - n) (h / 2 ^ n)
+  unfold rankOf
+  exact ⟨by simp [Nat.mod_eq_of_lt (show zeros (h / 2 ^ n) (58 - n) + 1 < 256 by omega)], by omega⟩
+
+/-- The hash of an item. -/
+noncomputable def hashOf (item : Term) : Nat := (hash_returns item).choose
+
+theorem add_exact {n : Nat} (low : 4 ≤ n) (high : n ≤ 16) (item : Term) {bytes : List UInt8}
+    (length : bytes.length = 2 ^ n) :
+    «add/2» (sk (.integer n) (bin bytes)) item =
+      .ok (sk (.integer n) (bin (join bytes
+        (unit (2 ^ n) (picked n (hashOf item)) (UInt8.ofNat (rankOf n (hashOf item))))))) := by
+  obtain ⟨hashed, small⟩ := (hash_returns item).choose_spec
+  have added := add_hash_exact low high small length
+  unfold hashOf «add/2»
+  generalize (hash_returns item).choose = h at *
+  simp [Term.getMapKeys, hashed, added]
 
 theorem add_returns (n : Nat) (low : 4 ≤ n) (high : n ≤ 16) (item : Term) :
     ∃ i : Nat, ∃ k : UInt8, i < 2 ^ n ∧ k.toNat ≤ 59 - n ∧ ∀ bytes : List UInt8,
       bytes.length = 2 ^ n →
         «add/2» (sk (.integer n) (bin bytes)) item =
           .ok (sk (.integer n) (bin (join bytes (unit (2 ^ n) i k)))) := by
-  obtain ⟨h, hashed, small⟩ := hash_returns item
-  obtain ⟨i, k, index, rank, adds⟩ := add_hash_returns n h low high small
-  refine ⟨i, k, index, rank, fun bytes length => ?_⟩
-  have added := adds bytes length
-  unfold «add/2»
-  simp [Term.getMapKeys, hashed, added]
+  obtain ⟨byte, bound⟩ := rankOf_byte low high (hashOf item)
+  exact ⟨_, _, Nat.mod_lt _ (Nat.two_pow_pos n), by omega, fun _ length =>
+    add_exact low high item length⟩
 
 theorem zeros_good (n : Nat) (low : 4 ≤ n) (high : n ≤ 16) : Good n (List.replicate (2 ^ n) 0) :=
   ⟨low, high, by simp, fun x mem => by rw [List.eq_of_mem_replicate mem]; simp⟩
@@ -272,5 +311,51 @@ theorem new_returns (n : Nat) (low : 4 ≤ n) (high : n ≤ 16) :
   simp [show (4 : Int) ≤ n by omega, show (n : Int) ≤ 16 by omega, bsl_one]
   simp at copies
   simp [copies]
+
+/-! What each register holds. -/
+
+/-- The highest rank of the items that pick a register. -/
+noncomputable def highest (n i : Nat) : List Term → Nat
+  | [] => 0
+  | item :: items =>
+    if picked n (hashOf item) = i then max (highest n i items) (rankOf n (hashOf item))
+    else highest n i items
+
+theorem join_unit_at {a : List UInt8} {m i j : Nat} (k : UInt8) (length : a.length = m)
+    (within : i < m) :
+    ((join a (unit m j k)).getD i 0).toNat =
+      if j = i then max (a.getD i 0).toNat k.toNat else (a.getD i 0).toNat := by
+  have left : i < (join a (unit m j k)).length := by simp [join_length, unit, length, within]
+  have right : i < a.length := by omega
+  rw [List.getD_eq_getElem?_getD, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem left,
+    List.getElem?_eq_getElem right]
+  simp only [Option.getD_some]
+  simp only [join, unit, List.getElem_zipWith, byte_max, List.getElem_set, List.getElem_replicate]
+  split <;> simp
+
+theorem add_all_register {n i : Nat} (low : 4 ≤ n) (high : n ≤ 16) (within : i < 2 ^ n)
+    (items : List Term) : ∀ bytes : List UInt8, bytes.length = 2 ^ n →
+    ∃ out : List UInt8, ∃ inside : i < out.length,
+      «add_all/2» (sk (.integer n) (bin bytes)) (Term.list items) =
+        .ok (sk (.integer n) (bin out)) ∧
+      out[i].toNat = max (bytes.getD i 0).toNat (highest n i items) := by
+  induction items with
+  | nil =>
+    intro bytes length
+    refine ⟨bytes, by omega, ?_, ?_⟩
+    · rw [«add_all/2».eq_def]; simp [Term.getMapKeys]
+    · simp [highest, List.getD_eq_getElem?_getD, show i < bytes.length by omega]
+  | cons item items ih =>
+    intro bytes length
+    have first := add_exact low high item length
+    obtain ⟨byte, _⟩ := rankOf_byte low high (hashOf item)
+    obtain ⟨out, inside, others, holds⟩ := ih _
+      (show (join bytes (unit (2 ^ n) (picked n (hashOf item))
+        (UInt8.ofNat (rankOf n (hashOf item))))).length = 2 ^ n by simp [join_length, unit, length])
+    refine ⟨out, inside, ?_, ?_⟩
+    · rw [«add_all/2».eq_def]
+      simp [Term.getMapKeys, first, others]
+    · rw [holds, join_unit_at _ length within, byte, highest]
+      split <;> omega
 
 end HLLProof
