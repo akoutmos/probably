@@ -1,15 +1,27 @@
 module
 
-public import BloomBytes
+public import BlocksBytes
+public import BloomShape
 public import FieldLemmas
 
 @[expose] public section
 
 namespace BloomProof
-open Lynx Lynx.Term.Bitstring CodecProof Elixir.Probably.Codec
+open Lynx Lynx.Term.Bitstring BlocksProof CodecProof Elixir.Probably.Codec
 
 theorem blockBits_whole (w : Bits) (n : Nat) : Whole (blockBits w 0 n) := by
   unfold Whole; rw [blockBits_length]; omega
+
+theorem to_bytes_returns {n k : Nat} (size : Size n k) (w : Bits) :
+    Elixir.Probably.Bloom.«to_bytes/1» (filter n k w) = .ok (ofBits (blockBits w 0 n)) := by
+  unfold Elixir.Probably.Bloom.«to_bytes/1»
+  simp [Term.getMapKeys, BlocksProof.to_bytes_returns size.blocks]
+
+theorem from_bytes_returns {n k : Nat} (size : Size n k) {w : Bits} (good : Good w) :
+    Elixir.Probably.Bloom.«from_bytes/3» (.integer n) (.integer k) (ofBits (blockBits w 0 n)) =
+      .ok (filter n k w) := by
+  unfold Elixir.Probably.Bloom.«from_bytes/3»
+  simp [size_of size, BlocksProof.from_bytes_returns size.blocks good]
 
 theorem encode_returns {n k sum : Nat} (size : Size n k) {w : Bits}
     (summed : «checksum/2» (.integer k) (ofBits (blockBits w 0 n)) = .ok (.integer sum)) :
@@ -42,7 +54,7 @@ theorem decode_fields {n k sum : Nat} (size : Size n k) {w : Bits} (good : Good 
   simp only [Int.cast_ofNat_Int] at f1 f2 f3 f4 f5
   have read := from_bytes_returns size good
   have bytes := bytes_size (n := 112 * n) (by rw [blockBits_length w n 0]; omega)
-  obtain ⟨some, most, one, many⟩ := size
+  obtain ⟨⟨some, most⟩, one, many⟩ := size
   have quotient := Erlang.erlang.«div/2_nonneg» (112 * n : Nat) 112 (by omega) (by decide)
   rw [show ((112 * n : Nat) : Int) / 112 = (n : Int) by omega] at quotient
   have remainder := Erlang.erlang.«rem/2_nonneg» (112 * n : Nat) 112 (by omega) (by decide)

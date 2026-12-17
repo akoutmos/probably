@@ -21,8 +21,8 @@ theorem valid_hll {n : Nat} {bytes : List UInt8} (good : HLLProof.Good n bytes) 
   unfold «valid?/1»
   simp [Term.getMapKeys, valid_of_good good]
 
-theorem valid_bloom {n k : Nat} {w : BloomProof.Bits} (size : BloomProof.Size n k)
-    (good : BloomProof.Good w) : «valid?/1» (BloomProof.filter n k w) = .ok Term.true := by
+theorem valid_bloom {n k : Nat} {w : BlocksProof.Bits} (size : BloomProof.Size n k)
+    (good : BlocksProof.Good w) : «valid?/1» (BloomProof.filter n k w) = .ok Term.true := by
   unfold «valid?/1»
   simp [Term.getMapKeys, BloomProof.valid_of_good size good]
 

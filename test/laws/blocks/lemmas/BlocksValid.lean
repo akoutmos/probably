@@ -1,11 +1,11 @@
 module
 
-public import BloomShape
+public import BlocksShape
 
 @[expose] public section
 
-namespace BloomProof
-open Lynx Elixir.Probably.Bloom
+namespace BlocksProof
+open Lynx Elixir.Probably.Blocks
 
 /-! What `valid?` accepts: exactly the trees whose words have 56 bits. -/
 
@@ -314,38 +314,13 @@ theorem valid_node_iff (l : Nat) : ∀ (t : Term) (n : Nat), 1 ≤ n → n ≤ 2
         rw [tree, is_tuple_returns] at other
         simp at other
 
-theorem valid_of_good {n k : Nat} (size : Size n k) {w : Bits} (good : Good w) :
-    «valid?/1» (filter n k w) = .ok Term.true := by
-  obtain ⟨some, most, one, many⟩ := size
-  have node := (valid_node_iff (level n) _ n some (level_fits most)).mpr ⟨w, good, rfl⟩
-  unfold «valid?/1»
-  simp [Term.getMapKeys, show (1 : Int) ≤ n by omega, show (n : Int) ≤ 33554432 by omega,
-    show (1 : Int) ≤ k by omega, show (k : Int) ≤ 32 by omega, shift_returns, -Int.natCast_mul]
-  exact node
+theorem count_of {n : Nat} (count : Count n) : (1 : Int) ≤ n ∧ (n : Int) ≤ 33554432 := by
+  obtain ⟨some, most⟩ := count; omega
 
-theorem good_of_valid {blocks hashes t : Term}
-    (valid : «valid?/1» (.map [(.atom "__struct__", .atom "Elixir.Probably.Bloom"),
-      (.atom "blocks", blocks), (.atom "hashes", hashes), (.atom "tree", t)]) = .ok Term.true) :
-    ∃ (n k : Nat) (w : Bits), blocks = .integer n ∧ hashes = .integer k ∧
-      t = tree w (level n) 0 n ∧ Size n k ∧ Good w := by
-  unfold «valid?/1» at valid
-  cases blocks <;> simp [Term.getMapKeys] at valid
-  rename_i n
-  by_cases some : 1 ≤ n
-  case neg => simp [some] at valid
-  by_cases most : n ≤ 33554432
-  case neg => simp [some, most] at valid
-  cases hashes <;> simp [some, most] at valid
-  rename_i k
-  by_cases one : 1 ≤ k
-  case neg => simp [one] at valid
-  by_cases many : k ≤ 32
-  case neg => simp [one, many] at valid
-  obtain ⟨n, rfl⟩ : ∃ m : Nat, n = m := ⟨n.toNat, by omega⟩
-  obtain ⟨k, rfl⟩ : ∃ m : Nat, k = m := ⟨k.toNat, by omega⟩
-  simp [one, many, shift_returns, -Int.natCast_mul] at valid
-  have fits := level_fits (n := n) (by omega)
-  obtain ⟨w, good, same⟩ := (valid_node_iff (level n) t n (by omega) fits).mp valid
-  exact ⟨n, k, w, rfl, rfl, same, ⟨by omega, by omega, by omega, by omega⟩, good⟩
+theorem valid_iff {n : Nat} (count : Count n) (t : Term) :
+    «valid?/2» t (.integer n) = .ok Term.true ↔ ∃ w : Bits, Good w ∧ t = tree w (level n) 0 n := by
+  rw [← valid_node_iff (level n) t n count.some (level_fits count.most)]
+  unfold «valid?/2»
+  simp [count_of count, shift_returns, -Int.natCast_mul]
 
-end BloomProof
+end BlocksProof

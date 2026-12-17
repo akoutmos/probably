@@ -6,7 +6,7 @@ public import Elixir.Probably.BloomLawsTest
 @[expose] public section
 
 namespace Elixir.Probably.BloomLawsTest
-open Lynx BloomProof Elixir.Probably.Bloom
+open Lynx PairsProof BlocksProof ItemsProof BloomProof Elixir.Probably.Bloom
 
 /-! What the preconditions of the laws give. -/
 
@@ -26,22 +26,11 @@ theorem size_valid {blocks hashes : Term} (valid : «size?/2» blocks hashes = .
   by_cases many : k ≤ 32
   case neg => simp [one, many] at valid
   exact ⟨n.toNat, k.toNat, by rw [Int.toNat_of_nonneg (by omega)],
-    by rw [Int.toNat_of_nonneg (by omega)], by omega, by omega, by omega, by omega⟩
-
-theorem proper_list {xs : Term} (proper : «proper_list?/1» xs = .ok Term.true) :
-    ∃ items, xs = Term.list items := by
-  induction xs using «proper_list?/1».induct with
-  | case1 head tail ih =>
-    obtain ⟨items, rfl⟩ := ih (by simpa [«proper_list?/1»] using proper)
-    exact ⟨head :: items, rfl⟩
-  | case2 => exact ⟨[], rfl⟩
-  | case3 xs notCons notNil =>
-    rw [«proper_list?/1».eq_def] at proper
-    split at proper <;> simp_all
+    by rw [Int.toNat_of_nonneg (by omega)], ⟨by omega, by omega⟩, by omega, by omega⟩
 
 theorem inputs {blocks hashes xs ys : Term}
-    (valid : Except.andAlso (Except.andAlso («size?/2» blocks hashes) («proper_list?/1» xs) true)
-      («proper_list?/1» ys) true = .ok Term.true) :
+    (valid : Except.andAlso (Except.andAlso («size?/2» blocks hashes) (Elixir.Probably.LawHelpers.«proper_list?/1» xs) true)
+      (Elixir.Probably.LawHelpers.«proper_list?/1» ys) true = .ok Term.true) :
     ∃ (n k : Nat) (left right : List Term), blocks = .integer n ∧ hashes = .integer k ∧
       xs = Term.list left ∧ ys = Term.list right ∧ Size n k := by
   obtain ⟨front, validYs⟩ := (Except.andAlso_eq_true _ _ _).mp valid

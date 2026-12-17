@@ -2,14 +2,14 @@ module
 
 public import Lynx
 public import Lynx.Modules.Erlang.erlang
-public import BloomValid
+public import BlocksValid
 
 @[expose] public section
 
-namespace BloomProof
-open Lynx Lynx.Term.Bitstring Elixir.Probably.Bloom
+namespace BlocksProof
+open Lynx Lynx.Term.Bitstring Elixir.Probably.Blocks
 
-/-! The bits of a filter in the order they are stored. -/
+/-! The bits of a tree in the order they are stored. -/
 
 /-- The first `n` words of a block. -/
 def wordBits (w : Block) (first : Nat) : Nat → List Bool
@@ -166,13 +166,12 @@ theorem write_node_returns (w : Bits) (l : Nat) : ∀ (first n : Nat) (bits : Li
     · simp only [tree, to_list_returns, ok_bind]
       exact write_nodes_returns w l ih _ first n bits some whole rfl
 
-theorem to_bytes_returns {n k : Nat} (size : Size n k) (w : Bits) :
-    «to_bytes/1» (filter n k w) = .ok (ofBits (blockBits w 0 n)) := by
-  have written := write_node_returns w (level n) 0 n [] size.some rfl
+theorem to_bytes_returns {n : Nat} (count : Count n) (w : Bits) :
+    «to_bytes/2» (tree w (level n) 0 n) (.integer n) = .ok (ofBits (blockBits w 0 n)) := by
+  have written := write_node_returns w (level n) 0 n [] count.some rfl
   have nothing : ofBits [] = .bitstring ⟨#[]⟩ 0 (valid_aligned _) := rfl
   rw [List.nil_append, nothing] at written
-  unfold «to_bytes/1»
-  simp [Term.getMapKeys, shift_returns, written, -Int.natCast_mul]
+  simp only [«to_bytes/2», shift_returns, ok_bind, written]
 
 /-! Reading. -/
 
@@ -312,18 +311,14 @@ theorem read_node_returns {w : Bits} (good : Good w) (l : Nat) :
     · simp only [nodes, ok_bind, made, tree]
       rfl
 
-theorem from_bytes_returns {n k : Nat} (size : Size n k) {w : Bits} (good : Good w) :
-    «from_bytes/3» (.integer n) (.integer k) (ofBits (blockBits w 0 n)) =
-      .ok (filter n k w) := by
-  obtain ⟨some, most, one, many⟩ := size
-  have read := read_node_returns good (level n) 0 n [] some (level_fits most) rfl
+theorem from_bytes_returns {n : Nat} (count : Count n) {w : Bits} (good : Good w) :
+    «from_bytes/2» (ofBits (blockBits w 0 n)) (.integer n) = .ok (tree w (level n) 0 n) := by
+  have read := read_node_returns good (level n) 0 n [] count.some (level_fits count.most) rfl
   rw [List.append_nil] at read
-  unfold «from_bytes/3»
-  simp [show (1 : Int) ≤ n by omega, show (n : Int) ≤ 33554432 by omega,
-    show (1 : Int) ≤ k by omega, show (k : Int) ≤ 32 by omega, shift_returns, read,
-    -Int.natCast_mul]
+  unfold «from_bytes/2»
+  simp [count_of count, shift_returns, read, -Int.natCast_mul]
 
-/-! Any bytes are the bytes of a filter. -/
+/-! Any bytes are the bytes of a tree. -/
 
 theorem wordBits_shift (w : Block) (n : Nat) : ∀ first,
     wordBits (fun j => w (j + 1)) first n = wordBits w (first + 1) n := by
@@ -374,4 +369,4 @@ theorem bits_are_blocks (n : Nat) : ∀ bits : List Bool, bits.length = 896 * n 
       | succ i => exact good i
     · rw [blockBits, ← blockBits_shift, ← same, ← first, List.take_append_drop]
 
-end BloomProof
+end BlocksProof

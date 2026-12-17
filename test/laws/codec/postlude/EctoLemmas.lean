@@ -8,7 +8,8 @@ public import Elixir.Probably.Ecto
 namespace EctoProof
 open Lynx Lynx.Term.Bitstring CodecProof Elixir.Probably.Codec Elixir.Probably.Ecto
 open HLLProof (sk bin)
-open BloomProof (filter Bits Size blockBits)
+open BlocksProof (Bits blockBits)
+open BloomProof (filter Size)
 
 /-! Columns of either sketch. Loading and dumping only look at which one the
 options of the field name. -/
@@ -35,7 +36,7 @@ def Loads (kind column : Term) (result : Except Exception Term) : Prop :=
     result = .ok (.atom "error") ∨
     (∃ (n : Nat) (bytes : List UInt8), kind = hll ∧ HLLProof.Good n bytes ∧
       result = .ok (.tuple #[.atom "ok", sk (.integer n) (bin bytes)])) ∨
-    ∃ (n k : Nat) (w : Bits), kind = bloom ∧ Size n k ∧ BloomProof.Good w ∧
+    ∃ (n k : Nat) (w : Bits), kind = bloom ∧ Size n k ∧ BlocksProof.Good w ∧
       result = .ok (.tuple #[.atom "ok", filter n k w])
 
 theorem other_kind {name : String} {kind : Term} (other : ¬kind = .atom name) :
@@ -91,7 +92,7 @@ theorem load_hll {n sum : Nat} {bytes : List UInt8} {loader : Term} (good : HLLP
   simp [decoded, Term.getMapKeys, Erlang.erlang.«and/2», Term.true]
 
 theorem load_bloom {n k sum : Nat} {w : Bits} {loader : Term} (size : Size n k)
-    (good : BloomProof.Good w) (bound : sum < 2 ^ 32)
+    (good : BlocksProof.Good w) (bound : sum < 2 ^ 32)
     (summed : «checksum/2» (.integer k) (ofBits (blockBits w 0 n)) = .ok (.integer sum)) :
     «load/3» (ofBits (fields 2 k sum (blockBits w 0 n))) loader (options bloom) =
       .ok (.tuple #[.atom "ok", filter n k w]) := by

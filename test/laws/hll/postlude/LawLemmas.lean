@@ -6,7 +6,7 @@ public import Elixir.Probably.HLLLawsTest
 @[expose] public section
 
 namespace Elixir.Probably.HLLLawsTest
-open Lynx HLLProof Elixir.Probably.HLL
+open Lynx ItemsProof HLLProof Elixir.Probably.HLL
 
 /-! What the preconditions of the laws give. -/
 
@@ -30,20 +30,9 @@ theorem precision {p : Term} (valid : «precision?/1» p = .ok Term.true) :
   case neg => simp [low, high] at valid
   exact ⟨p.toNat, by rw [Int.toNat_of_nonneg (by omega)], by omega, by omega⟩
 
-theorem proper_list {xs : Term} (proper : «proper_list?/1» xs = .ok Term.true) :
-    ∃ items, xs = Term.list items := by
-  induction xs using «proper_list?/1».induct with
-  | case1 head tail ih =>
-    obtain ⟨items, rfl⟩ := ih (by simpa [«proper_list?/1»] using proper)
-    exact ⟨head :: items, rfl⟩
-  | case2 => exact ⟨[], rfl⟩
-  | case3 xs notCons notNil =>
-    rw [«proper_list?/1».eq_def] at proper
-    split at proper <;> simp_all
-
 theorem inputs {p xs ys : Term}
-    (valid : Except.andAlso (Except.andAlso («precision?/1» p) («proper_list?/1» xs) true)
-      («proper_list?/1» ys) true = .ok Term.true) :
+    (valid : Except.andAlso (Except.andAlso («precision?/1» p) (Elixir.Probably.LawHelpers.«proper_list?/1» xs) true)
+      (Elixir.Probably.LawHelpers.«proper_list?/1» ys) true = .ok Term.true) :
     ∃ (n : Nat) (left right : List Term), p = .integer n ∧ xs = Term.list left ∧
       ys = Term.list right ∧ 4 ≤ n ∧ n ≤ 16 := by
   obtain ⟨front, validYs⟩ := (Except.andAlso_eq_true _ _ _).mp valid

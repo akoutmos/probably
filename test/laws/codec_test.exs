@@ -2,7 +2,7 @@ defmodule Probably.CodecLawsTest do
   use ExUnit.Case, async: true
   use Lynx.Case
 
-  alias Probably.{Bloom, Codec, HLL}
+  alias Probably.{Blocks, Bloom, Codec, HLL}
 
   defp hll(p, registers), do: %HLL{precision: p, registers: registers}
   defp bloom(blocks, hashes, tree), do: %Bloom{blocks: blocks, hashes: hashes, tree: tree}
@@ -33,23 +33,23 @@ defmodule Probably.CodecLawsTest do
   end
 
   laws "Codec" do
-    postlude ["hll/lemmas", "bloom/lemmas", "codec/postlude"]
+    postlude ["blocks/lemmas", "blocks/bytes", "hll/lemmas", "bloom/lemmas", "codec/postlude"]
 
-    termination_suffix &Bloom.valid_node?/3, ~LEAN"partial_fixpoint"
-    termination_suffix &Bloom.valid_nodes?/3, ~LEAN"partial_fixpoint"
-    termination_suffix &Bloom.write_node/3, ~LEAN"partial_fixpoint"
-    termination_suffix &Bloom.write_nodes/3, ~LEAN"partial_fixpoint"
-    termination_suffix &Bloom.read_node/3, ~LEAN"partial_fixpoint"
-    termination_suffix &Bloom.read_nodes/3, ~LEAN"partial_fixpoint"
-    termination_suffix &Bloom.read_blocks/2, ~LEAN"partial_fixpoint"
-    termination_suffix &Bloom.read_words/2, ~LEAN"partial_fixpoint"
+    termination_suffix &Blocks.valid_node?/3, ~LEAN"partial_fixpoint"
+    termination_suffix &Blocks.valid_nodes?/3, ~LEAN"partial_fixpoint"
+    termination_suffix &Blocks.write_node/3, ~LEAN"partial_fixpoint"
+    termination_suffix &Blocks.write_nodes/3, ~LEAN"partial_fixpoint"
+    termination_suffix &Blocks.read_node/3, ~LEAN"partial_fixpoint"
+    termination_suffix &Blocks.read_nodes/3, ~LEAN"partial_fixpoint"
+    termination_suffix &Blocks.read_blocks/2, ~LEAN"partial_fixpoint"
+    termination_suffix &Blocks.read_words/2, ~LEAN"partial_fixpoint"
 
     law hll_round_trips(p, registers),
       requires: HLL.valid?(hll(p, registers)),
       ensures: Codec.decode(Codec.encode(hll(p, registers))) === {:ok, hll(p, registers)},
       proof: ~LEAN"""
       unfold «hll_round_trips:requires/2» at requires
-      simp only [hll_eq, BloomProof.ok_bind] at requires
+      simp only [hll_eq, BlocksProof.ok_bind] at requires
       obtain ⟨n, bytes, rfl, rfl, good⟩ := HLLProof.good_of_valid requires
       obtain ⟨sum, summed, bound⟩ := CodecProof.checksum_returns n (HLLProof.bin bytes)
       simp [«hll_round_trips:ensures/2», hll_eq, HLLProof.encode_returns summed,
@@ -63,10 +63,10 @@ defmodule Probably.CodecLawsTest do
           {:ok, bloom(blocks, hashes, tree)},
       proof: ~LEAN"""
       unfold «bloom_round_trips:requires/3» at requires
-      simp only [bloom_eq, BloomProof.ok_bind] at requires
+      simp only [bloom_eq, BlocksProof.ok_bind] at requires
       obtain ⟨n, k, w, rfl, rfl, rfl, size, good⟩ := BloomProof.good_of_valid requires
       obtain ⟨sum, summed, bound⟩ := CodecProof.checksum_returns k
-        (Lynx.Term.Bitstring.ofBits (BloomProof.blockBits w 0 n))
+        (Lynx.Term.Bitstring.ofBits (BlocksProof.blockBits w 0 n))
       simp [«bloom_round_trips:ensures/3», bloom_eq, BloomProof.encode_returns size summed,
         BloomProof.decode_fields size good bound summed]
       """
@@ -87,7 +87,7 @@ defmodule Probably.CodecLawsTest do
       ensures: loads_what_it_dumped?(HLL, hll(p, registers)),
       proof: ~LEAN"""
       unfold «ecto_hll_round_trips:requires/2» at requires
-      simp only [hll_eq, BloomProof.ok_bind] at requires
+      simp only [hll_eq, BlocksProof.ok_bind] at requires
       obtain ⟨n, bytes, rfl, rfl, good⟩ := HLLProof.good_of_valid requires
       obtain ⟨sum, summed, bound⟩ := CodecProof.checksum_returns n (HLLProof.bin bytes)
       simp [«ecto_hll_round_trips:ensures/2», «loads_what_it_dumped?/2», hll_eq,
@@ -100,10 +100,10 @@ defmodule Probably.CodecLawsTest do
       ensures: loads_what_it_dumped?(Bloom, bloom(blocks, hashes, tree)),
       proof: ~LEAN"""
       unfold «ecto_bloom_round_trips:requires/3» at requires
-      simp only [bloom_eq, BloomProof.ok_bind] at requires
+      simp only [bloom_eq, BlocksProof.ok_bind] at requires
       obtain ⟨n, k, w, rfl, rfl, rfl, size, good⟩ := BloomProof.good_of_valid requires
       obtain ⟨sum, summed, bound⟩ := CodecProof.checksum_returns k
-        (Lynx.Term.Bitstring.ofBits (BloomProof.blockBits w 0 n))
+        (Lynx.Term.Bitstring.ofBits (BlocksProof.blockBits w 0 n))
       simp [«ecto_bloom_round_trips:ensures/3», «loads_what_it_dumped?/2», bloom_eq,
         EctoProof.dump_bloom (BloomProof.encode_returns size summed),
         EctoProof.load_bloom size good bound summed]

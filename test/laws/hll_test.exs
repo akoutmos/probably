@@ -2,6 +2,7 @@ defmodule Probably.HLLLawsTest do
   use ExUnit.Case, async: true
   use Lynx.Case
 
+  import Probably.LawHelpers
   alias Probably.HLL
 
   defp sketch(p, registers), do: %HLL{precision: p, registers: registers}
@@ -10,12 +11,8 @@ defmodule Probably.HLLLawsTest do
 
   defp precision?(p), do: is_integer(p) and p >= 4 and p <= 16
 
-  defp proper_list?([_ | tail]), do: proper_list?(tail)
-  defp proper_list?([]), do: true
-  defp proper_list?(_), do: false
-
   laws "HyperLogLog" do
-    postlude ["hll/lemmas", "hll/postlude"]
+    postlude ["items/lemmas", "hll/lemmas", "hll/postlude"]
 
     # Reached only when two precisions differ, which the laws rule out.
     cutoff(&ArgumentError.exception/1)

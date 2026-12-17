@@ -9,14 +9,15 @@ public meta import Lean.Elab.Tactic
 namespace CodecProof
 open Lynx Lynx.Term.Bitstring Elixir.Probably.Codec
 open HLLProof (sk bin bsl_one valid_returns)
-open BloomProof (filter Bits Size blockBits)
+open BlocksProof (Bits blockBits)
+open BloomProof (filter Size)
 
 /-- What decoding may return: an error with a reason, or a valid sketch. -/
 def Safe (result : Except Exception Term) : Prop :=
   (∃ reason, result = .ok (.tuple #[.atom "error", .atom reason])) ∨
     (∃ (n : Nat) (bytes : List UInt8), HLLProof.Good n bytes ∧
       result = .ok (.tuple #[.atom "ok", sk (.integer n) (bin bytes)])) ∨
-    ∃ (n k : Nat) (w : Bits), Size n k ∧ BloomProof.Good w ∧
+    ∃ (n k : Nat) (w : Bits), Size n k ∧ BlocksProof.Good w ∧
       result = .ok (.tuple #[.atom "ok", filter n k w])
 
 theorem safe_error (reason : String) :
@@ -105,7 +106,7 @@ theorem decode_safe (input : Term) : Safe («decode/1» input) := by
       generalize size : b5.length / 8 = m at bytes remainder quotient
       rw [show (m : Int) % 112 = ((m % 112 : Nat) : Int) by omega] at remainder
       rw [show (m : Int) / 112 = ((m / 112 : Nat) : Int) by omega] at quotient
-      simp only [bytes, BloomProof.ok_bind, remainder, quotient]
+      simp only [bytes, BlocksProof.ok_bind, remainder, quotient]
       by_cases one : 1 ≤ k
       case neg => simpa [show ¬ (1 : Int) ≤ k by omega] using rest
       by_cases many : k ≤ 32
@@ -123,8 +124,8 @@ theorem decode_safe (input : Term) : Safe («decode/1» input) := by
         simpa [show (1 : Int) ≤ k by omega, show (k : Int) ≤ 32 by omega,
           show (112 : Int) ≤ m by omega, show (m : Int) ≤ 3758096384 by omega,
           show ¬ (m : Int) % 112 = 0 by omega] using rest
-      have shape : Size (m / 112) k := ⟨by omega, by omega, one, many⟩
-      obtain ⟨w, good, same⟩ := BloomProof.bits_are_blocks (m / 112) b5 (by omega)
+      have shape : Size (m / 112) k := ⟨⟨by omega, by omega⟩, one, many⟩
+      obtain ⟨w, good, same⟩ := BlocksProof.bits_are_blocks (m / 112) b5 (by omega)
       have read := BloomProof.from_bytes_returns shape good
       rw [← same] at read
       obtain ⟨found, summed, _⟩ := checksum_returns k (ofBits b5)

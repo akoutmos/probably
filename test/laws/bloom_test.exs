@@ -2,7 +2,8 @@ defmodule Probably.BloomLawsTest do
   use ExUnit.Case, async: true
   use Lynx.Case
 
-  alias Probably.Bloom
+  import Probably.LawHelpers
+  alias Probably.{Blocks, Bloom}
 
   defp from_list(blocks, hashes, items), do: Bloom.add_all(Bloom.sized(blocks, hashes), items)
 
@@ -10,10 +11,6 @@ defmodule Probably.BloomLawsTest do
     do:
       is_integer(blocks) and blocks >= 1 and blocks <= 33_554_432 and
         is_integer(hashes) and hashes >= 1 and hashes <= 32
-
-  defp proper_list?([_ | tail]), do: proper_list?(tail)
-  defp proper_list?([]), do: true
-  defp proper_list?(_), do: false
 
   defp filter(blocks, hashes, tree), do: %Bloom{blocks: blocks, hashes: hashes, tree: tree}
   defp filter?(blocks, hashes, tree), do: Bloom.valid?(filter(blocks, hashes, tree))
@@ -41,32 +38,35 @@ defmodule Probably.BloomLawsTest do
   defp subset?([], _list), do: true
   defp subset?([bit | bits], list), do: has?(list, bit) and subset?(bits, list)
 
-  defp has?([], _bit), do: false
-  defp has?([bit | _], bit), do: true
-  defp has?([_ | bits], bit), do: has?(bits, bit)
-
   laws "Bloom" do
-    postlude ["bloom/lemmas", "bloom/postlude"]
+    postlude [
+      "blocks/lemmas",
+      "blocks/changes",
+      "items/lemmas",
+      "pairs/lemmas",
+      "bloom/lemmas",
+      "bloom/postlude"
+    ]
 
     # Reached only when two sizes differ, which the laws rule out.
     cutoff(&ArgumentError.exception/1)
 
-    termination_suffix &Bloom.empty/2, ~LEAN"partial_fixpoint"
-    termination_suffix &Bloom.merge_node/3, ~LEAN"partial_fixpoint"
-    termination_suffix &Bloom.merge_nodes/3, ~LEAN"partial_fixpoint"
-    termination_suffix &Bloom.valid_node?/3, ~LEAN"partial_fixpoint"
-    termination_suffix &Bloom.valid_nodes?/3, ~LEAN"partial_fixpoint"
-    termination_suffix &__MODULE__.bits_from/3, ~LEAN"partial_fixpoint"
-    termination_suffix &Bloom.fetch/3, ~LEAN"partial_fixpoint"
-    termination_suffix &Bloom.store/4, ~LEAN"partial_fixpoint"
+    termination_suffix &Blocks.empty/2, ~LEAN"partial_fixpoint"
+    termination_suffix &Blocks.fetch_node/3, ~LEAN"partial_fixpoint"
+    termination_suffix &Blocks.store_node/4, ~LEAN"partial_fixpoint"
+    termination_suffix &Blocks.merge_node/4, ~LEAN"partial_fixpoint"
+    termination_suffix &Blocks.merge_nodes/4, ~LEAN"partial_fixpoint"
+    termination_suffix &Blocks.valid_node?/3, ~LEAN"partial_fixpoint"
+    termination_suffix &Blocks.valid_nodes?/3, ~LEAN"partial_fixpoint"
     termination_suffix &Bloom.all_set?/3, ~LEAN"partial_fixpoint"
     termination_suffix &Bloom.set_all/3, ~LEAN"partial_fixpoint"
+    termination_suffix &__MODULE__.bits_from/3, ~LEAN"partial_fixpoint"
 
     law no_false_negatives(blocks, hashes, before, item, later),
       requires: size?(blocks, hashes) and proper_list?(before) and proper_list?(later),
       ensures: Bloom.member?(from_list(blocks, hashes, before ++ [item | later]), item),
       proof: ~LEAN"""
-      open BloomProof in
+      open BlocksProof BloomProof in
       obtain ⟨n, k, left, right, rfl, rfl, rfl, rfl, size⟩ := inputs requires
       have made := from_list_returns size (left ++ item :: right)
       have has : orBits (listBits n k (left ++ item :: right)) (itemBits n k item) =
@@ -75,7 +75,7 @@ defmodule Probably.BloomLawsTest do
         exact absorb _ _ _
       have member := member_of_bits size has
       unfold «no_false_negatives:ensures/5»
-      simp only [append_cons, BloomProof.ok_bind, made, member]
+      simp only [append_cons, BlocksProof.ok_bind, made, member]
       """
 
     law members_have_their_bits_set(blocks, hashes, items, item),
@@ -86,10 +86,10 @@ defmodule Probably.BloomLawsTest do
       proof: ~LEAN"""
       obtain ⟨validSize, proper⟩ := (Lynx.Except.andAlso_eq_true _ _ _).mp requires
       obtain ⟨n, k, rfl, rfl, size⟩ := size_valid validSize
-      obtain ⟨items, rfl⟩ := proper_list proper
+      obtain ⟨items, rfl⟩ := ItemsProof.proper_list proper
       unfold «members_have_their_bits_set:ensures/4»
-      simp only [BloomProof.ok_bind, from_list_returns size, member_agrees size,
-        bits_returns size.some, all_bits_returns size.some, subset_returns,
+      simp only [BlocksProof.ok_bind, from_list_returns size, member_agrees size,
+        bits_returns size.blocks.some, all_bits_returns size.blocks.some, subset_returns,
         Erlang.erlang.«=:=/2_self»]
       """
 
@@ -102,7 +102,7 @@ defmodule Probably.BloomLawsTest do
       obtain ⟨n, k, w, rfl, rfl, rfl, size, good⟩ := filter_valid valid
       have has := bits_of_member size member
       unfold «adding_keeps_members:ensures/5»
-      simp only [filter_eq, BloomProof.ok_bind, BloomProof.add_returns size]
+      simp only [filter_eq, BlocksProof.ok_bind, BloomProof.add_returns size]
       exact member_of_bits size (BloomProof.keep has _)
       """
 
@@ -117,7 +117,7 @@ defmodule Probably.BloomLawsTest do
       obtain ⟨n, k, w, v, rfl, rfl, rfl, rfl, size, _, _⟩ := two_filters valid
       have has := bits_of_member size member
       unfold «merging_keeps_members:ensures/5»
-      simp only [filter_eq, BloomProof.ok_bind, BloomProof.merge_returns size]
+      simp only [filter_eq, BlocksProof.ok_bind, BloomProof.merge_returns size]
       exact member_of_bits size (BloomProof.keep has _)
       """
 
@@ -129,7 +129,7 @@ defmodule Probably.BloomLawsTest do
       proof: ~LEAN"""
       obtain ⟨n, k, left, right, rfl, rfl, rfl, rfl, size⟩ := inputs requires
       unfold «sharding_is_exact:ensures/4»
-      simp only [BloomProof.ok_bind, from_list_returns size, BloomProof.merge_returns size,
+      simp only [BlocksProof.ok_bind, from_list_returns size, BloomProof.merge_returns size,
         Erlang.erlang.«++/2_lists», BloomProof.listBits_append, Erlang.erlang.«=:=/2_self»]
       """
 
@@ -139,7 +139,7 @@ defmodule Probably.BloomLawsTest do
       proof: ~LEAN"""
       obtain ⟨n, k, left, right, rfl, rfl, rfl, rfl, size⟩ := inputs requires
       unfold «order_is_irrelevant:ensures/4»
-      simp only [BloomProof.ok_bind, from_list_returns size, Erlang.erlang.«++/2_lists»,
+      simp only [BlocksProof.ok_bind, from_list_returns size, Erlang.erlang.«++/2_lists»,
         BloomProof.listBits_append]
       rw [BloomProof.orBits_comm]
       exact Erlang.erlang.«=:=/2_self» _
@@ -153,7 +153,7 @@ defmodule Probably.BloomLawsTest do
       proof: ~LEAN"""
       obtain ⟨n, k, w, rfl, rfl, rfl, size, good⟩ := filter_valid requires
       unfold «adding_twice_changes_nothing:ensures/4»
-      simp only [filter_eq, BloomProof.ok_bind, BloomProof.add_returns size,
+      simp only [filter_eq, BlocksProof.ok_bind, BloomProof.add_returns size,
         BloomProof.orBits_assoc, BloomProof.orBits_self, Erlang.erlang.«=:=/2_self»]
       """
 
@@ -165,7 +165,7 @@ defmodule Probably.BloomLawsTest do
       proof: ~LEAN"""
       obtain ⟨n, k, w, v, rfl, rfl, rfl, rfl, size, _, _⟩ := two_filters requires
       unfold «merge_commutes:ensures/4»
-      simp only [filter_eq, BloomProof.ok_bind, BloomProof.merge_returns size]
+      simp only [filter_eq, BlocksProof.ok_bind, BloomProof.merge_returns size]
       rw [BloomProof.orBits_comm]
       exact Erlang.erlang.«=:=/2_self» _
       """
@@ -187,7 +187,7 @@ defmodule Probably.BloomLawsTest do
       obtain ⟨n, k, w, v, rfl, rfl, rfl, rfl, size, _, _⟩ := two_filters front
       obtain ⟨u, rfl, _⟩ := another validC
       unfold «merge_associates:ensures/5»
-      simp only [filter_eq, BloomProof.ok_bind, BloomProof.merge_returns size,
+      simp only [filter_eq, BlocksProof.ok_bind, BloomProof.merge_returns size,
         BloomProof.orBits_assoc, Erlang.erlang.«=:=/2_self»]
       """
 
@@ -199,7 +199,7 @@ defmodule Probably.BloomLawsTest do
       proof: ~LEAN"""
       obtain ⟨n, k, w, rfl, rfl, rfl, size, good⟩ := filter_valid requires
       unfold «merge_is_idempotent:ensures/3»
-      simp only [filter_eq, BloomProof.ok_bind, BloomProof.merge_returns size,
+      simp only [filter_eq, BlocksProof.ok_bind, BloomProof.merge_returns size,
         BloomProof.orBits_self, Erlang.erlang.«=:=/2_self»]
       """
 
@@ -209,8 +209,8 @@ defmodule Probably.BloomLawsTest do
       proof: ~LEAN"""
       obtain ⟨n, k, rfl, rfl, size⟩ := size_valid requires
       unfold «new_is_valid:ensures/2»
-      simp only [BloomProof.ok_bind, BloomProof.sized_returns size]
-      exact BloomProof.valid_of_good size BloomProof.noBits_good
+      simp only [BlocksProof.ok_bind, BloomProof.sized_returns size]
+      exact BloomProof.valid_of_good size BlocksProof.noBits_good
       """
 
     law add_stays_valid(blocks, hashes, tree, item),
@@ -219,7 +219,7 @@ defmodule Probably.BloomLawsTest do
       proof: ~LEAN"""
       obtain ⟨n, k, w, rfl, rfl, rfl, size, good⟩ := filter_valid requires
       unfold «add_stays_valid:ensures/4»
-      simp only [filter_eq, BloomProof.ok_bind, BloomProof.add_returns size]
+      simp only [filter_eq, BlocksProof.ok_bind, BloomProof.add_returns size]
       exact BloomProof.valid_of_good size (BloomProof.or_good good (BloomProof.hashBits_good _ _ _))
       """
 
@@ -229,7 +229,7 @@ defmodule Probably.BloomLawsTest do
       proof: ~LEAN"""
       obtain ⟨n, k, w, v, rfl, rfl, rfl, rfl, size, goodW, goodV⟩ := two_filters requires
       unfold «merge_stays_valid:ensures/4»
-      simp only [filter_eq, BloomProof.ok_bind, BloomProof.merge_returns size]
+      simp only [filter_eq, BlocksProof.ok_bind, BloomProof.merge_returns size]
       exact BloomProof.valid_of_good size (BloomProof.or_good goodW goodV)
       """
   end

@@ -5,7 +5,7 @@ public import MergeLemmas
 @[expose] public section
 
 namespace BloomProof
-open Lynx Elixir.Probably.Bloom
+open Lynx BlocksProof ItemsProof Elixir.Probably.Bloom
 
 /-! Which bits are set, one at a time. -/
 
