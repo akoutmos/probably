@@ -40,7 +40,7 @@ defmodule Probably.HLLLawsTest do
   defp register?(p, index), do: is_integer(index) and index >= 0 and index < power(p)
 
   laws "HyperLogLog" do
-    postlude ["items/lemmas", "hll/lemmas", "hll/postlude"]
+    postlude ["hashes/lemmas", "items/lemmas", "hll/lemmas", "hll/postlude"]
 
     # Reached only when two precisions differ, which the laws rule out.
     cutoff(&ArgumentError.exception/1)

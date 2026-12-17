@@ -37,6 +37,20 @@ theorem kll_eq (size total low high over under room levels : Term) :
     «kll/8» size total low high over under room levels =
       .ok (KLLProof.struct size total low high over under room levels) := rfl
 
+theorem iblt_eq (width cells : Term) : «iblt/2» width cells =
+    .ok (IBLTProof.struct width cells) := rfl
+
+/-- `===` for what loading returns, when the map of cells is in another order. -/
+theorem same_found {width : Nat} {es fs : List (Term × Term)} {content : IBLTProof.Content}
+    (left : IBLTProof.Good width es content) (right : IBLTProof.Good width fs content) :
+    Erlang.erlang.«=:=/2» (.tuple #[.atom "ok", IBLTProof.table width es])
+      (.tuple #[.atom "ok", IBLTProof.table width fs]) = .ok Term.true := by
+  have same := IBLTProof.same_table left right (.refl _)
+  refine MisraGriesProof.equal_of_same ?_
+  unfold EntriesProof.Same at same ⊢
+  rw [Term.compareExact_tuple]
+  simp [List.compareLex_cons_cons, List.compareLex_nil_nil, same]
+
 /-- `===` for what loading returns, when the map of counters is in another order. -/
 theorem found_equal {size total error : Nat} {es fs : EntriesProof.Entries}
     (distinct : EntriesProof.Distinct es) (perm : fs.Perm es) :
@@ -68,6 +82,9 @@ theorem valid_sketch {module : String} {sketch : Term} (is : Sketch module sketc
   | kll is =>
     obtain ⟨_, _, _, _, _, _, _, good, rfl⟩ := is
     simp [Term.getMapKeys, KLLProof.valid_of_good good]
+  | iblt is =>
+    obtain ⟨_, _, _, good, rfl⟩ := is
+    simp [Term.getMapKeys, IBLTProof.valid_of_good good]
 
 /-! The helpers for columns call the Ecto type of a sketch. -/
 
@@ -152,5 +169,15 @@ theorem load_kll_eq (column : Term) : «load/2» (.atom "Elixir.Probably.KLL") c
 theorem loads_safely_kll (column : Term) :
     «loads_safely?/2» (.atom "Elixir.Probably.KLL") column = .ok Term.true := by
   safely load_kll_eq, EctoProof.kll_loads column (loader := .atom "nil") (params := .atom "nil")
+
+theorem dump_iblt_eq (sketch : Term) : «dump/2» (.atom "Elixir.Probably.IBLT") sketch =
+    Elixir.Probably.IBLT.Ecto.«dump/3» sketch (.atom "nil") (.atom "nil") := rfl
+
+theorem load_iblt_eq (column : Term) : «load/2» (.atom "Elixir.Probably.IBLT") column =
+    Elixir.Probably.IBLT.Ecto.«load/3» column (.atom "nil") (.atom "nil") := rfl
+
+theorem loads_safely_iblt (column : Term) :
+    «loads_safely?/2» (.atom "Elixir.Probably.IBLT") column = .ok Term.true := by
+  safely load_iblt_eq, EctoProof.iblt_loads column (loader := .atom "nil") (params := .atom "nil")
 
 end Elixir.Probably.CodecLawsTest

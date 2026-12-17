@@ -23,6 +23,8 @@ defmodule Probably.Codec do
 
   | `Probably.KLL` | 7 | none, so 0 | size in 2 bytes, total, over and under in 8 bytes each, and then lists of items: the lowest and the highest, and one for each level |
 
+  | `Probably.IBLT` | 8 | none, so 0 | width in 4 bytes, and then the cells in use, in order |
+
   All numbers are big-endian. An item is a byte 0 and the integer plus `2 ** 63` in 8
   bytes, or a byte 1, the number of bytes of a binary in 2 bytes, and the binary. The
   number that belongs to it follows in 8 bytes.
@@ -30,6 +32,10 @@ defmodule Probably.Codec do
   The lists of `Probably.KLL` start with the number of items in 4 bytes. An item in
   them is a byte 0 and an integer as above, or a byte 1 and a float in 8 bytes. The
   first list is empty when the sketch is.
+
+  A cell of `Probably.IBLT` is its place in 4 bytes, the count and the sum of the hashes
+  in 7 bytes each, both plus `2 ** 55`, and the sum of the items: a byte that is 1 when
+  it is below zero, its number of bytes in 2 bytes, and the number without its sign.
 
   The checksum is `:erlang.phash2({{sketch, parameter}, content}, 2 ** 32)`, with the
   number of the sketch. It must include that, as the contents of several look alike.
@@ -43,7 +49,7 @@ defmodule Probably.Codec do
   """
 
   import Bitwise
-  alias Probably.{Bloom, CountMin, HLL, KLL, MinHash, MisraGries, Reservoir}
+  alias Probably.{Bloom, CountMin, HLL, IBLT, KLL, MinHash, MisraGries, Reservoir}
 
   @version 1
   @hll 1
@@ -53,6 +59,7 @@ defmodule Probably.Codec do
   @misra_gries 5
   @reservoir 6
   @kll 7
+  @iblt 8
   @phash2x2 1
   @no_hash 0
   @range 4_294_967_296
@@ -71,6 +78,7 @@ defmodule Probably.Codec do
           | MisraGries.t()
           | Reservoir.t()
           | KLL.t()
+          | IBLT.t()
   @type reason :: :invalid | :corrupt | :unsupported_version
 
   @doc "Encodes a sketch."
@@ -114,6 +122,12 @@ defmodule Probably.Codec do
     content = KLL.to_bytes(sketch)
     sum = checksum({@kll, 0}, content)
     <<"PRBL", @version, @kll, @no_hash, 0, sum::32, content::binary>>
+  end
+
+  def encode(%IBLT{} = table) do
+    content = IBLT.to_bytes(table)
+    sum = checksum({@iblt, 0}, content)
+    <<"PRBL", @version, @iblt, @phash2x2, 0, sum::32, content::binary>>
   end
 
   @doc """
@@ -175,6 +189,12 @@ defmodule Probably.Codec do
   def decode(<<"PRBL", @version, @kll, @no_hash, 0, sum::32, content::binary>>) do
     if checksum({@kll, 0}, content) == sum,
       do: sketch_or_corrupt(KLL.from_bytes(content)),
+      else: {:error, :corrupt}
+  end
+
+  def decode(<<"PRBL", @version, @iblt, @phash2x2, 0, sum::32, content::binary>>) do
+    if checksum({@iblt, 0}, content) == sum,
+      do: sketch_or_corrupt(IBLT.from_bytes(content)),
       else: {:error, :corrupt}
   end
 

@@ -65,6 +65,7 @@ defmodule Probably.CountMinLawsTest do
     postlude [
       "blocks/lemmas",
       "blocks/changes",
+      "hashes/lemmas",
       "items/lemmas",
       "pairs/lemmas",
       "count_min/lemmas",

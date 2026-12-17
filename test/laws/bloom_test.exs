@@ -39,6 +39,7 @@ defmodule Probably.BloomLawsTest do
     postlude [
       "blocks/lemmas",
       "blocks/changes",
+      "hashes/lemmas",
       "items/lemmas",
       "pairs/lemmas",
       "bloom/lemmas",

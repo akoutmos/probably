@@ -7,6 +7,7 @@ public import MinHashCodecLemmas
 public import MisraGriesCodecLemmas
 public import ReservoirCodecLemmas
 public import KLLCodecLemmas
+public import IBLTCodecLemmas
 public meta import Lean.Elab.Tactic
 
 @[expose] public section
@@ -31,6 +32,7 @@ inductive Sketch : String → Term → Prop
   | misra_gries {t : Term} (is : MisraGriesProof.Is t) : Sketch "Elixir.Probably.MisraGries" t
   | reservoir {t : Term} (is : ReservoirProof.Is t) : Sketch "Elixir.Probably.Reservoir" t
   | kll {t : Term} (is : KLLProof.Is t) : Sketch "Elixir.Probably.KLL" t
+  | iblt {t : Term} (is : IBLTProof.Is t) : Sketch "Elixir.Probably.IBLT" t
 
 /-- Every sketch is a struct of its module. -/
 theorem Sketch.struct {module : String} {sketch : Term} (is : Sketch module sketch) :
@@ -39,6 +41,7 @@ theorem Sketch.struct {module : String} {sketch : Term} (is : Sketch module sket
   | misra_gries is => obtain ⟨_, _, _, _, _, rfl⟩ := is; exact ⟨_, rfl⟩
   | reservoir is => obtain ⟨_, _, _, _, rfl⟩ := is; exact ⟨_, rfl⟩
   | kll is => obtain ⟨_, _, _, _, _, _, _, _, rfl⟩ := is; exact ⟨_, rfl⟩
+  | iblt is => obtain ⟨_, _, _, _, rfl⟩ := is; exact ⟨_, rfl⟩
   | _ => exact ⟨_, rfl⟩
 
 /-- What decoding may return: an error with a reason, or a valid sketch. -/
@@ -302,6 +305,10 @@ theorem decode_safe (input : Term) : Safe («decode/1» input) := by
   · -- A KLL sketch.
     intro next rest
     content rest, (contentTag 7), KLLProof.from_bytes_safe, Sketch.kll
+  clauses
+  · -- An IBLT.
+    intro next rest
+    content rest, (contentTag 8), IBLTProof.from_bytes_safe, Sketch.iblt
   clauses
   · intro next rest
     constant rest

@@ -8,6 +8,7 @@ public import Elixir.Probably.MinHash.Ecto
 public import Elixir.Probably.MisraGries.Ecto
 public import Elixir.Probably.Reservoir.Ecto
 public import Elixir.Probably.KLL.Ecto
+public import Elixir.Probably.IBLT.Ecto
 
 @[expose] public section
 
@@ -180,5 +181,23 @@ theorem load_kll {fields : List (Term × Term)} {loader params encoded : Term}
     Elixir.Probably.KLL.Ecto.«load/3» encoded loader params =
       .ok (.tuple #[.atom "ok", struct "Elixir.Probably.KLL" fields]) := by
   reloads Elixir.Probably.KLL.Ecto.«load/3», some, decodes
+
+theorem iblt_loads (column : Term) {loader params : Term} :
+    Loads "Elixir.Probably.IBLT" column
+      (Elixir.Probably.IBLT.Ecto.«load/3» column loader params) := by
+  loads Elixir.Probably.IBLT.Ecto.«load/3», "Elixir.Probably.IBLT", column
+
+theorem dump_iblt {fields : List (Term × Term)} {dumper params encoded : Term}
+    (encodes : «encode/1» (struct "Elixir.Probably.IBLT" fields) = .ok encoded) :
+    Elixir.Probably.IBLT.Ecto.«dump/3» (struct "Elixir.Probably.IBLT" fields) dumper params =
+      .ok (.tuple #[.atom "ok", encoded]) := by
+  dumps Elixir.Probably.IBLT.Ecto.«dump/3», encodes
+
+theorem load_iblt {fields : List (Term × Term)} {loader params encoded : Term}
+    (some : encoded ≠ .atom "nil") (decodes : «decode/1» encoded =
+      .ok (.tuple #[.atom "ok", struct "Elixir.Probably.IBLT" fields])) :
+    Elixir.Probably.IBLT.Ecto.«load/3» encoded loader params =
+      .ok (.tuple #[.atom "ok", struct "Elixir.Probably.IBLT" fields]) := by
+  reloads Elixir.Probably.IBLT.Ecto.«load/3», some, decodes
 
 end EctoProof

@@ -2,7 +2,19 @@ defmodule Probably.EctoTest do
   use ExUnit.Case, async: true
 
   alias Ecto.Changeset
-  alias Probably.{Bloom, Codec, CountMin, DailyStats, HLL, KLL, MinHash, MisraGries, Reservoir}
+
+  alias Probably.{
+    Bloom,
+    Codec,
+    CountMin,
+    DailyStats,
+    HLL,
+    IBLT,
+    KLL,
+    MinHash,
+    MisraGries,
+    Reservoir
+  }
 
   defp cast(field, value),
     do: Changeset.cast(%DailyStats{}, %{field => value}, [field])
@@ -35,6 +47,8 @@ defmodule Probably.EctoTest do
             {~r/:size in 1..10_000/, Reservoir.Ecto, size: 10_001},
             {~r/:size in 8..65_535/, KLL.Ecto, size: 7},
             {~r/:size in 8..65_535/, KLL.Ecto, size: 200.0},
+            {~r/:differences in 1..1_000_000/, IBLT.Ecto, differences: 0},
+            {~r/:differences in 1..1_000_000/, IBLT.Ecto, differences: nil},
             {~r/is too large/, Bloom.Ecto, items: 10 ** 12}
           ] do
         assert_raise ArgumentError, message, fn -> type.init(opts) end
@@ -54,6 +68,7 @@ defmodule Probably.EctoTest do
       assert MisraGries.Ecto.init([]).size == MisraGries.new().size
       assert Reservoir.Ecto.init([]).size == Reservoir.new().size
       assert KLL.Ecto.init([]).size == KLL.new().size
+      assert IBLT.Ecto.init([]).width == IBLT.new().width
     end
 
     test "give the sizes that new/2 does" do
@@ -80,7 +95,8 @@ defmodule Probably.EctoTest do
             buyers: MinHash.add(MinHash.new(256), 1),
             top_pages: MisraGries.add(MisraGries.new(10_000), 1),
             sampled_visits: Reservoir.add(Reservoir.new(10_000), 1),
-            response_times: KLL.add(KLL.new(20_000), 1)
+            response_times: KLL.add(KLL.new(20_000), 1),
+            customer_ids: IBLT.add(IBLT.new(20), 1)
           ] do
         assert %{valid?: true, changes: changes} = cast(field, sketch)
         assert changes == %{field => sketch}
@@ -114,6 +130,9 @@ defmodule Probably.EctoTest do
 
       assert errors(cast(:response_times, KLL.new())) ==
                %{response_times: ["must have size 20000"]}
+
+      assert errors(cast(:customer_ids, IBLT.new())) ==
+               %{customer_ids: ["must be made for 20 differences"]}
     end
 
     test "rejects bytes, malformed sketches, other sketches and other terms" do
@@ -124,6 +143,7 @@ defmodule Probably.EctoTest do
       misra_gries = MisraGries.new(10_000)
       reservoir = Reservoir.new(10_000)
       kll = KLL.new(20_000)
+      iblt = IBLT.new(20)
 
       for {field, values} <- [
             visitors: [Codec.encode(hll), %{hll | registers: "short"}, bloom, count_min, min_hash],
@@ -132,7 +152,8 @@ defmodule Probably.EctoTest do
             buyers: [Codec.encode(min_hash), %{min_hash | tree: {}}, hll, misra_gries],
             top_pages: [Codec.encode(misra_gries), %{misra_gries | counts: %{a: 1}}, hll, bloom],
             sampled_visits: [Codec.encode(reservoir), %{reservoir | count: 1}, misra_gries],
-            response_times: [Codec.encode(kll), %{kll | levels: []}, reservoir]
+            response_times: [Codec.encode(kll), %{kll | levels: []}, reservoir],
+            customer_ids: [Codec.encode(iblt), %{iblt | cells: %{0 => 1}}, kll]
           ],
           value <- values ++ ["text", 1, %{}, ~D[2026-12-16]] do
         refute cast(field, value).valid?
@@ -148,7 +169,8 @@ defmodule Probably.EctoTest do
       {MinHash.new(), MinHash.Ecto, []},
       {MisraGries.new(), MisraGries.Ecto, []},
       {Reservoir.new(), Reservoir.Ecto, []},
-      {KLL.new(), KLL.Ecto, []}
+      {KLL.new(), KLL.Ecto, []},
+      {IBLT.new(), IBLT.Ecto, []}
     ]
 
     for {sketch, type, opts} <- columns, {other, _, _} <- columns, sketch != other do
@@ -170,7 +192,8 @@ defmodule Probably.EctoTest do
           {MinHash.new(64), MinHash.Ecto, []},
           {MisraGries.new(5), MisraGries.Ecto, []},
           {Reservoir.new(5), Reservoir.Ecto, []},
-          {KLL.new(8), KLL.Ecto, []}
+          {KLL.new(8), KLL.Ecto, []},
+          {IBLT.new(5), IBLT.Ecto, []}
         ] do
       params = type.init(opts)
       assert {:ok, column} = type.dump(sketch, nil, params)
@@ -203,7 +226,8 @@ defmodule Probably.EctoStorageTest do
         other: Probably.Reservoir.new(9)
       },
       # With room for all items too, so that the order of merges leaves no trace.
-      %{field: :response_times, empty: Probably.KLL.new(20_000), other: Probably.KLL.new(9)}
+      %{field: :response_times, empty: Probably.KLL.new(20_000), other: Probably.KLL.new(9)},
+      %{field: :customer_ids, empty: Probably.IBLT.new(20), other: Probably.IBLT.new(2)}
     ]
 
   alias Ecto.Changeset

@@ -14,6 +14,7 @@ case System.fetch_env("DATABASE_URL") do
     Ecto.Migrator.up(TestRepo, 5, Probably.AddTopPages, log: false)
     Ecto.Migrator.up(TestRepo, 6, Probably.AddSampledVisits, log: false)
     Ecto.Migrator.up(TestRepo, 7, Probably.AddResponseTimes, log: false)
+    Ecto.Migrator.up(TestRepo, 8, Probably.AddCustomerIds, log: false)
     ExUnit.start()
 
   :error ->

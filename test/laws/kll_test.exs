@@ -70,7 +70,7 @@ defmodule Probably.KLLLawsTest do
   defp power(n), do: 2 * power(n - 1)
 
   laws "KLL" do
-    postlude ["sorted/lemmas", "kll/lemmas", "kll/postlude"]
+    postlude ["kll/lemmas", "kll/postlude"]
 
     # Reached only for items, sizes and totals that the laws rule out.
     cutoff(&ArgumentError.exception/1)
