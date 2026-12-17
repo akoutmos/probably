@@ -63,7 +63,7 @@ defmodule Probably.HLLTest do
            ]
 
     assert Base.encode16(Codec.encode(HLL.add_all(HLL.new(4), ["a", "b", "c"]))) ==
-             "5052424C01010104B24485A100000000000000000000040001000400"
+             "5052424C01010104DAEB74FE00000000000000000000040001000400"
   end
 
   test "decode tells apart what went wrong" do

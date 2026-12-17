@@ -70,7 +70,7 @@ defmodule Probably.CodecLawsTest do
       unfold «hll_round_trips:requires/2» at requires
       simp only [hll_eq, BlocksProof.ok_bind] at requires
       obtain ⟨n, bytes, rfl, rfl, good⟩ := HLLProof.good_of_valid requires
-      obtain ⟨sum, summed, bound⟩ := CodecProof.checksum_returns (Lynx.Term.integer n) (HLLProof.bin bytes)
+      obtain ⟨sum, summed, bound⟩ := CodecProof.checksum_returns (HLLProof.tag n) (HLLProof.bin bytes)
       simp [«hll_round_trips:ensures/2», hll_eq, HLLProof.encode_returns summed,
         HLLProof.decode_fields good bound summed]
       """
@@ -84,7 +84,7 @@ defmodule Probably.CodecLawsTest do
       unfold «bloom_round_trips:requires/3» at requires
       simp only [bloom_eq, BlocksProof.ok_bind] at requires
       obtain ⟨n, k, w, rfl, rfl, rfl, size, good⟩ := BloomProof.good_of_valid requires
-      obtain ⟨sum, summed, bound⟩ := CodecProof.checksum_returns (Lynx.Term.integer k)
+      obtain ⟨sum, summed, bound⟩ := CodecProof.checksum_returns (BloomProof.tag k)
         (Lynx.Term.Bitstring.ofBits (BlocksProof.blockBits w 0 n))
       simp [«bloom_round_trips:ensures/3», bloom_eq, BloomProof.encode_returns size summed,
         BloomProof.decode_fields size good bound summed]
@@ -162,7 +162,7 @@ defmodule Probably.CodecLawsTest do
       unfold «ecto_hll_round_trips:requires/2» at requires
       simp only [hll_eq, BlocksProof.ok_bind] at requires
       obtain ⟨n, bytes, rfl, rfl, good⟩ := HLLProof.good_of_valid requires
-      obtain ⟨sum, summed, bound⟩ := CodecProof.checksum_returns (Lynx.Term.integer n) (HLLProof.bin bytes)
+      obtain ⟨sum, summed, bound⟩ := CodecProof.checksum_returns (HLLProof.tag n) (HLLProof.bin bytes)
       simp [«ecto_hll_round_trips:ensures/2», «loads_what_it_dumped?/2», hll_eq,
         EctoProof.dump_hll (HLLProof.encode_returns summed),
         EctoProof.load_hll good bound summed]
@@ -175,7 +175,7 @@ defmodule Probably.CodecLawsTest do
       unfold «ecto_bloom_round_trips:requires/3» at requires
       simp only [bloom_eq, BlocksProof.ok_bind] at requires
       obtain ⟨n, k, w, rfl, rfl, rfl, size, good⟩ := BloomProof.good_of_valid requires
-      obtain ⟨sum, summed, bound⟩ := CodecProof.checksum_returns (Lynx.Term.integer k)
+      obtain ⟨sum, summed, bound⟩ := CodecProof.checksum_returns (BloomProof.tag k)
         (Lynx.Term.Bitstring.ofBits (BlocksProof.blockBits w 0 n))
       simp [«ecto_bloom_round_trips:ensures/3», «loads_what_it_dumped?/2», bloom_eq,
         EctoProof.dump_bloom (BloomProof.encode_returns size summed),

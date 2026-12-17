@@ -10,8 +10,11 @@ public import FieldLemmas
 namespace HLLProof
 open Lynx Lynx.Term.Bitstring CodecProof Elixir.Probably.HLL Elixir.Probably.Codec
 
+/-- What the checksum takes besides the content. -/
+abbrev tag (n : Nat) : Term := .tuple #[.integer 1, .integer n]
+
 theorem encode_returns {n sum : Nat} {bytes : List UInt8}
-    (summed : «checksum/2» (.integer n) (bin bytes) = .ok (.integer sum)) :
+    (summed : «checksum/2» (tag n) (bin bytes) = .ok (.integer sum)) :
     «encode/1» (sk (.integer n) (bin bytes)) = .ok (ofBits (fields 1 n sum (toBits ⟨bytes.toArray⟩ 0))) := by
   have w8 := fun v : Int => segment v 8
   have w32 := fun v : Int => segment v 32
@@ -24,7 +27,7 @@ theorem encode_returns {n sum : Nat} {bytes : List UInt8}
 
 theorem decode_fields {n sum : Nat} {bytes : List UInt8} (good : Good n bytes)
     (bound : sum < 2 ^ 32)
-    (summed : «checksum/2» (.integer n) (bin bytes) = .ok (.integer sum)) :
+    (summed : «checksum/2» (tag n) (bin bytes) = .ok (.integer sum)) :
     «decode/1» (ofBits (fields 1 n sum (toBits ⟨bytes.toArray⟩ 0))) =
       .ok (.tuple #[.atom "ok", sk (.integer n) (bin bytes)]) := by
   have small : n < 2 ^ 8 := Nat.lt_of_le_of_lt good.high (by decide)

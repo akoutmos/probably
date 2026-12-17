@@ -24,9 +24,8 @@ defmodule Probably.Codec do
   integer plus `2 ** 63` in 8 bytes, or a byte 1, the number of bytes of a binary in
   2 bytes, and the binary. Its count follows in 8 bytes.
 
-  The checksum is of the parameter and the content. From `Probably.CountMin` on it
-  is of the number of the sketch too, as their contents look alike. Give any
-  further sketch the same.
+  The checksum is `:erlang.phash2({{sketch, parameter}, content}, 2 ** 32)`, with the
+  number of the sketch. It must include that, as the contents of several look alike.
 
   Two properties are proven for every input in `test/laws/codec_test.exs`:
   decoding an encoded sketch returns the same sketch, and decoding any term at
@@ -61,17 +60,18 @@ defmodule Probably.Codec do
   @doc "Encodes a sketch."
   @spec encode(sketch()) :: binary()
   def encode(%HLL{precision: p, registers: registers}) do
-    <<"PRBL", @version, @hll, @phash2x2, p, checksum(p, registers)::32, registers::binary>>
+    sum = checksum({@hll, p}, registers)
+    <<"PRBL", @version, @hll, @phash2x2, p, sum::32, registers::binary>>
   end
 
   def encode(%Bloom{hashes: hashes} = bloom) do
     words = Bloom.to_bytes(bloom)
-    <<"PRBL", @version, @bloom, @phash2x2, hashes, checksum(hashes, words)::32, words::binary>>
+    sum = checksum({@bloom, hashes}, words)
+    <<"PRBL", @version, @bloom, @phash2x2, hashes, sum::32, words::binary>>
   end
 
   def encode(%CountMin{depth: depth} = sketch) do
     words = CountMin.to_bytes(sketch)
-
     sum = checksum({@count_min, depth}, words)
     <<"PRBL", @version, @count_min, @phash2x2, depth, sum::32, words::binary>>
   end
@@ -100,7 +100,7 @@ defmodule Probably.Codec do
       when p >= 4 and p <= 16 and byte_size(registers) == bsl(1, p) do
     hll = %HLL{precision: p, registers: registers}
 
-    if checksum(p, registers) == sum and HLL.valid?(hll),
+    if checksum({@hll, p}, registers) == sum and HLL.valid?(hll),
       do: {:ok, hll},
       else: {:error, :corrupt}
   end
@@ -109,7 +109,7 @@ defmodule Probably.Codec do
       when hashes >= 1 and hashes <= @max_hashes and byte_size(words) >= @block_bytes and
              byte_size(words) <= @max_blocks * @block_bytes and
              rem(byte_size(words), @block_bytes) == 0 do
-    if checksum(hashes, words) == sum,
+    if checksum({@bloom, hashes}, words) == sum,
       do: {:ok, Bloom.from_bytes(div(byte_size(words), @block_bytes), hashes, words)},
       else: {:error, :corrupt}
   end
@@ -147,5 +147,5 @@ defmodule Probably.Codec do
   defp sketch_or_corrupt({:ok, sketch}), do: {:ok, sketch}
   defp sketch_or_corrupt(:error), do: {:error, :corrupt}
 
-  defp checksum(parameter, content), do: :erlang.phash2({parameter, content}, @range)
+  defp checksum(sketch, content), do: :erlang.phash2({sketch, content}, @range)
 end

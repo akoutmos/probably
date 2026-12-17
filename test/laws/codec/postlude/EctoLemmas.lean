@@ -159,7 +159,7 @@ theorem load_safe (kind column : Term) {loader : Term} :
 
 theorem load_hll {n sum : Nat} {bytes : List UInt8} {loader : Term} (good : HLLProof.Good n bytes)
     (bound : sum < 2 ^ 32)
-    (summed : «checksum/2» (.integer n) (bin bytes) = .ok (.integer sum)) :
+    (summed : «checksum/2» (HLLProof.tag n) (bin bytes) = .ok (.integer sum)) :
     «load/3» (ofBits (fields 1 n sum (toBits ⟨bytes.toArray⟩ 0))) loader (options hll) =
       .ok (.tuple #[.atom "ok", sk (.integer n) (bin bytes)]) := by
   have decoded := HLLProof.decode_fields good bound summed
@@ -169,7 +169,7 @@ theorem load_hll {n sum : Nat} {bytes : List UInt8} {loader : Term} (good : HLLP
 
 theorem load_bloom {n k sum : Nat} {w : Bits} {loader : Term} (size : Size n k)
     (good : BlocksProof.Good w) (bound : sum < 2 ^ 32)
-    (summed : «checksum/2» (.integer k) (ofBits (blockBits w 0 n)) = .ok (.integer sum)) :
+    (summed : «checksum/2» (BloomProof.tag k) (ofBits (blockBits w 0 n)) = .ok (.integer sum)) :
     «load/3» (ofBits (fields 2 k sum (blockBits w 0 n))) loader (options bloom) =
       .ok (.tuple #[.atom "ok", filter n k w]) := by
   have decoded := BloomProof.decode_fields size good bound summed

@@ -23,8 +23,11 @@ theorem from_bytes_returns {n k : Nat} (size : Size n k) {w : Bits} (good : Good
   unfold Elixir.Probably.Bloom.«from_bytes/3»
   simp [size_of size, BlocksProof.from_bytes_returns size.blocks good]
 
+/-- What the checksum takes besides the content. -/
+abbrev tag (k : Nat) : Term := .tuple #[.integer 2, .integer k]
+
 theorem encode_returns {n k sum : Nat} (size : Size n k) {w : Bits}
-    (summed : «checksum/2» (.integer k) (ofBits (blockBits w 0 n)) = .ok (.integer sum)) :
+    (summed : «checksum/2» (tag k) (ofBits (blockBits w 0 n)) = .ok (.integer sum)) :
     «encode/1» (filter n k w) = .ok (ofBits (fields 2 k sum (blockBits w 0 n))) := by
   have w8 := fun v : Int => segment v 8
   have w32 := fun v : Int => segment v 32
@@ -42,7 +45,7 @@ theorem bytes_size {bits : List Bool} {n : Nat} (length : bits.length = 8 * n) :
 
 theorem decode_fields {n k sum : Nat} (size : Size n k) {w : Bits} (good : Good w)
     (bound : sum < 2 ^ 32)
-    (summed : «checksum/2» (.integer k) (ofBits (blockBits w 0 n)) = .ok (.integer sum)) :
+    (summed : «checksum/2» (tag k) (ofBits (blockBits w 0 n)) = .ok (.integer sum)) :
     «decode/1» (ofBits (fields 2 k sum (blockBits w 0 n))) =
       .ok (.tuple #[.atom "ok", filter n k w]) := by
   have small : k < 2 ^ 8 := Nat.lt_of_le_of_lt size.many (by decide)

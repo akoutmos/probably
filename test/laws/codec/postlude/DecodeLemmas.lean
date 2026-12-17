@@ -308,7 +308,7 @@ theorem decode_safe (input : Term) : Safe («decode/1» input) := by
       obtain ⟨w, good, same⟩ := BlocksProof.bits_are_blocks (m / 112) b5 (by omega)
       have read := BloomProof.from_bytes_returns shape good
       rw [← same] at read
-      obtain ⟨found, summed, _⟩ := checksum_returns (.integer k) (ofBits b5)
+      obtain ⟨found, summed, _⟩ := checksum_returns (BloomProof.tag k) (ofBits b5)
       by_cases equal : found = sum
       case neg =>
         have equal' : ¬ (found : Int) = sum := by omega
@@ -356,7 +356,7 @@ theorem decode_safe (input : Term) : Safe («decode/1» input) := by
       have length' : ¬ (bytes.length : Int) = 2 ^ n := by exact_mod_cast length
       simpa [show (4 : Int) ≤ n by omega, show (n : Int) ≤ 16 by omega, size, bsl_one, length']
         using rest
-    obtain ⟨found, summed, _⟩ := checksum_returns (.integer n) (bin bytes)
+    obtain ⟨found, summed, _⟩ := checksum_returns (HLLProof.tag n) (bin bytes)
     by_cases same : found = sum
     case neg =>
       have same' : ¬ (found : Int) = sum := by omega
