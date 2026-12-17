@@ -1,0 +1,323 @@
+defmodule Probably.KLLTest do
+  use ExUnit.Case, async: true
+  doctest Probably.KLL
+
+  alias Probably.{Codec, KLL}
+
+  # Numbers that are skewed, like response times, and the same every time.
+  defp skewed(count) do
+    for n <- 1..count do
+      part = :erlang.phash2({:skewed, n}, 1_000_000) / 1_000_000
+      trunc(20 / (1.001 - part))
+    end
+  end
+
+  # The share of ranks that `at_most/2` is off by, at 99 places.
+  defp errors(sketch, items) do
+    sorted = List.to_tuple(Enum.sort(items))
+    total = tuple_size(sorted)
+
+    for percent <- 1..99 do
+      value = elem(sorted, div(percent * total, 100))
+      exact = Enum.count(items, &(&1 <= value))
+      {abs(KLL.at_most(sketch, value) - exact), exact, value}
+    end
+  end
+
+  defp assert_right(sketch, items) do
+    assert KLL.valid?(sketch)
+    assert KLL.total(sketch) == length(items)
+    assert KLL.quantiles(sketch, [0, 1]) == [Enum.min(items), Enum.max(items)]
+    limit = KLL.error(sketch)
+
+    for {off, _exact, _value} <- errors(sketch, items), do: assert(off <= limit)
+
+    # A quantile is an item that was added, with a rank that is close enough.
+    for share <- [0.001, 0.1, 0.5, 0.9, 0.99, 0.999] do
+      item = KLL.quantile(sketch, share)
+      rank = max(ceil(share * length(items)), 1)
+      assert item in items
+      assert Enum.count(items, &(&1 <= item)) + limit >= rank
+      assert Enum.count(items, &(&1 < item)) < rank + limit
+    end
+  end
+
+  # These hold for every input by proof. Here they also run on the real machine.
+  test "ranks are as close as promised, in any order of items" do
+    items = skewed(20_000)
+
+    for size <- [8, 50, 200], items <- [items, Enum.sort(items), Enum.sort(items, :desc)] do
+      assert_right(KLL.add_all(KLL.new(size), items), items)
+    end
+  end
+
+  test "and stay so after merging, in any shape" do
+    items = skewed(20_000)
+    shards = items |> Enum.chunk_every(700) |> Enum.map(&Enum.into(&1, KLL.new(50)))
+    assert_right(Enum.reduce(shards, &KLL.merge/2), items)
+
+    by_halves =
+      Stream.iterate(shards, fn shards ->
+        shards
+        |> Enum.chunk_every(2)
+        |> Enum.map(fn pair -> Enum.reduce(pair, &KLL.merge/2) end)
+      end)
+      |> Enum.find(&(length(&1) == 1))
+      |> hd()
+
+    assert_right(by_halves, items)
+  end
+
+  test "quantiles are exact while every item is there" do
+    for {items, median, p90} <- [
+          {[1], 1, 1},
+          {[2, 1], 1, 2},
+          {[3, 1, 2], 2, 3},
+          {Enum.to_list(199..1//-1), 100, 180}
+        ] do
+      sketch = KLL.add_all(KLL.new(200), items)
+      assert KLL.error(sketch) == 0
+      assert KLL.quantiles(sketch, [0.5, 0.9]) == [median, p90]
+      assert KLL.quantile(sketch, 0.5) == median
+      for item <- items, do: assert(KLL.at_most(sketch, item) == item)
+    end
+
+    full = KLL.add(KLL.add_all(KLL.new(200), Enum.to_list(1..199)), 200)
+    assert KLL.error(full) == 1
+  end
+
+  test "there is nothing to say about an empty sketch" do
+    assert KLL.quantile(KLL.new(), 0.5) == nil
+    assert KLL.quantiles(KLL.new(), [0, 1]) == [nil, nil]
+    assert KLL.at_most(KLL.new(), 1) == 0
+    assert KLL.error(KLL.new()) == 0
+  end
+
+  # The typical error is 0.27% for the default size, and follows 1 / size.
+  test "the typical error is far below the limit" do
+    for {size, typical} <- [{100, 0.0055}, {200, 0.003}, {400, 0.0016}] do
+      runs = 20
+
+      {squares, share} =
+        1..runs
+        |> Task.async_stream(
+          fn run ->
+            items = for n <- 1..50_000, do: :erlang.phash2({run, n})
+            sketch = KLL.add_all(KLL.new(size), items)
+            sorted = List.to_tuple(Enum.sort(items))
+
+            squares =
+              for percent <- 1..99 do
+                rank = percent * 500
+                ((KLL.at_most(sketch, elem(sorted, rank - 1)) - rank) / 50_000) ** 2
+              end
+
+            {Enum.sum(squares) / 99, KLL.error(sketch) / 50_000}
+          end,
+          timeout: :infinity
+        )
+        |> Enum.reduce({0, 0}, fn {:ok, {squares, share}}, {a, b} -> {a + squares, b + share} end)
+
+      error = :math.sqrt(squares / runs)
+      assert error < 1.25 * typical
+      assert error < share / runs / 5
+    end
+  end
+
+  # If the hash did not depend on the total, every lot of a stream that repeats
+  # would be off in the same direction.
+  test "a stream that repeats itself is no worse" do
+    items = List.flatten(List.duplicate(Enum.to_list(1..1_000), 100))
+    sketch = KLL.add_all(KLL.new(), items)
+    for {off, _, _} <- errors(sketch, items), do: assert(off <= 0.015 * 100_000)
+  end
+
+  test "a sketch stays small" do
+    sketch = KLL.new()
+    held = fn sketch -> Enum.sum(Enum.map(sketch.levels, &length/1)) end
+    assert held.(KLL.add_all(sketch, Enum.to_list(1..300_000))) < 900
+
+    # Merging compacts until everything fits.
+    part = KLL.add_all(KLL.new(8), Enum.to_list(1..1_000))
+    many = Enum.reduce(1..200, part, fn _, all -> KLL.merge(all, part) end)
+    assert KLL.valid?(many)
+    assert KLL.total(many) == 201_000
+    assert held.(many) < 70
+  end
+
+  test "integers and floats can be mixed" do
+    sketch = KLL.add_all(KLL.new(), [1, 2.5, 2, -0.5, 1.0e300, 3])
+    assert KLL.quantiles(sketch, [0, 0.5, 1]) == [-0.5, 2, 1.0e300]
+    assert KLL.at_most(sketch, 2.75) == 4
+    assert Codec.decode(Codec.encode(sketch)) == {:ok, sketch}
+  end
+
+  test "the same items in the same order give the same sketch" do
+    items = skewed(5_000)
+    assert KLL.add_all(KLL.new(), items) === Enum.into(items, KLL.new())
+  end
+
+  test "merging again counts again" do
+    sketch = KLL.add_all(KLL.new(), [1, 2, 3])
+    assert KLL.total(KLL.merge(sketch, sketch)) == 6
+    assert KLL.at_most(KLL.merge(sketch, sketch), 2) == 4
+  end
+
+  test "merging an empty sketch changes nothing" do
+    sketch = KLL.add_all(KLL.new(20), skewed(500))
+    assert KLL.merge(sketch, KLL.new(20)) === sketch
+    assert KLL.merge(KLL.new(20), sketch) === sketch
+  end
+
+  test "totals stop at 2 ** 56 - 1" do
+    full = Enum.reduce(1..55, KLL.add(KLL.new(8), 1), fn _, all -> KLL.merge(all, all) end)
+    assert KLL.total(full) == 2 ** 55
+    assert KLL.valid?(full)
+    assert Codec.decode(Codec.encode(full)) == {:ok, full}
+    assert_raise ArgumentError, ~r/counts up to 2 \*\* 56 - 1/, fn -> KLL.merge(full, full) end
+  end
+
+  test "items are floats and integers of 64 bits" do
+    items = [-(2 ** 63), -1, 0, 2 ** 63 - 1, -1.5, -0.0, 5.0e-324, 1.7976931348623157e308]
+    sketch = KLL.add_all(KLL.new(), items)
+    assert KLL.quantiles(sketch, [0, 1]) == [-(2 ** 63), 1.7976931348623157e308]
+    assert Codec.decode(Codec.encode(sketch)) === {:ok, sketch}
+
+    for item <- [-(2 ** 63) - 1, 2 ** 63, "1", :a, nil, {1}] do
+      assert_raise ArgumentError, ~r/a float or an integer of at most 64 bits/, fn ->
+        KLL.add(sketch, item)
+      end
+    end
+  end
+
+  test "arguments are checked" do
+    for size <- [0, 7, 65_536, 8.0] do
+      assert_raise FunctionClauseError, fn -> KLL.new(Enum.at([size], 0)) end
+    end
+
+    for sketch <- [KLL.new(), KLL.add(KLL.new(), 1)], share <- [-0.1, 1.1, 2, nil, "0.5"] do
+      assert_raise FunctionClauseError, fn -> KLL.quantile(sketch, share) end
+      assert_raise FunctionClauseError, fn -> KLL.quantiles(sketch, [0.5, share]) end
+    end
+
+    assert_raise ArgumentError, ~r/different sizes/, fn -> KLL.merge(KLL.new(8), KLL.new(9)) end
+  end
+
+  test "malformed sketches are not valid" do
+    sketch = KLL.add_all(KLL.new(8), Enum.to_list(1..9))
+    assert %{levels: [[9], [_, _, _, _]], total: 9, room: room} = sketch
+    assert KLL.valid?(sketch)
+    [_, upper] = sketch.levels
+
+    for change <- [
+          %{size: 7},
+          %{size: 9},
+          %{size: 8.0},
+          %{total: 8},
+          %{total: 9.0},
+          %{lowest: nil},
+          %{lowest: 3},
+          %{lowest: "0"},
+          %{highest: 8},
+          %{highest: nil},
+          %{over: -1},
+          %{over: 5},
+          %{over: 1.0},
+          %{under: -1},
+          %{under: 5},
+          %{room: room + 1},
+          %{room: room - 1},
+          %{room: 0},
+          %{levels: nil},
+          %{levels: []},
+          %{levels: [[9]]},
+          %{levels: [[9], upper, []]},
+          %{levels: [[9], [10 | tl(upper)]]},
+          %{levels: [[9], [0 | tl(upper)]]},
+          %{levels: [["9"], upper]},
+          %{levels: [[9 | 9], upper]},
+          %{levels: [[9], upper | 1]}
+        ] do
+      refute KLL.valid?(Map.merge(sketch, change)), inspect(change)
+    end
+
+    refute KLL.valid?(%{KLL.new() | lowest: 1, highest: 1})
+    refute KLL.valid?(nil)
+  end
+
+  test "inspect stays short" do
+    assert inspect(KLL.add_all(KLL.new(8), Enum.to_list(1..9))) ==
+             "#Probably.KLL<size: 8, total: 9, error: 1>"
+  end
+
+  # Stored sketches depend on these exact values. If this test fails, existing
+  # databases can no longer be read: add a new number for the sketch instead.
+  test "the binary format never changes" do
+    sketch = KLL.add_all(KLL.new(8), [5, -1, 2, 8, 1, 7, 3.5, 4.5, 6])
+    assert sketch.levels == [[6], [1, 3.5, 5, 8]]
+
+    assert Base.encode16(Codec.encode(sketch)) ==
+             "5052424C01070000991E93D3" <>
+               "0008000000000000000900000000000000000000000000000001" <>
+               "00000002007FFFFFFFFFFFFFFF008000000000000008" <>
+               "00000001008000000000000006" <>
+               "0000000400800000000000000101400C000000000000" <>
+               "008000000000000005008000000000000008"
+  end
+
+  test "any single flipped bit is noticed" do
+    encoded = Codec.encode(KLL.add_all(KLL.new(8), Enum.map(1..12, &(&1 / 2))))
+
+    for i <- 0..(byte_size(encoded) - 1), bit <- 0..7 do
+      corrupted = Bitwise.bxor(:binary.at(encoded, i), Bitwise.bsl(1, bit))
+      rest = binary_part(encoded, i + 1, byte_size(encoded) - i - 1)
+      assert {:error, _} = Codec.decode(binary_part(encoded, 0, i) <> <<corrupted>> <> rest)
+    end
+  end
+
+  # With a checksum that fits, so that it is the content that must be refused.
+  test "content that is not a valid sketch is refused" do
+    decode = fn content ->
+      sum = :erlang.phash2({{7, 0}, content}, 4_294_967_296)
+      Codec.decode(<<"PRBL", 1, 7, 0, 0, sum::32, content::binary>>)
+    end
+
+    header = fn total -> <<8::16, total::64, 0::64, 0::64>> end
+
+    list = fn items ->
+      for item <- items, into: <<length(items)::32>> do
+        if is_float(item), do: <<1, item::float>>, else: <<0, item + 2 ** 63::64>>
+      end
+    end
+
+    good = header.(2) <> list.([1, 2.5]) <> list.([2.5, 1])
+    assert {:ok, %KLL{total: 2, lowest: 1, highest: 2.5}} = decode.(good)
+    assert decode.(header.(0) <> list.([]) <> list.([])) == {:ok, KLL.new(8)}
+
+    for content <- [
+          "",
+          <<8::16, 0::64>>,
+          header.(0),
+          header.(0) <> list.([]),
+          # a total that does not fit, and bounds that are missing, wrong or too many
+          header.(3) <> list.([1, 2.5]) <> list.([2.5, 1]),
+          header.(2) <> list.([]) <> list.([2.5, 1]),
+          header.(2) <> list.([1]) <> list.([2.5, 1]),
+          header.(2) <> list.([1, 2]) <> list.([2.5, 1]),
+          header.(2) <> list.([1, 2, 2.5]) <> list.([2.5, 1]),
+          # an empty last level
+          good <> list.([]),
+          # more items than there is room for
+          header.(8) <> list.([1, 8]) <> list.(Enum.to_list(1..8)),
+          # more error than the levels allow
+          <<8::16, 2::64, 1::64, 0::64>> <> list.([1, 2]) <> list.([1, 2]),
+          # what is not a number, a kind of item there is not, and lists that end too soon
+          header.(1) <> list.([1, 1]) <> <<1::32, 1, 0x7FF0::16, 0::48>>,
+          header.(1) <> list.([1, 1]) <> <<1::32, 2, 2 ** 63 + 1::64>>,
+          header.(2) <> list.([1, 2.5]) <> <<3::32>>,
+          good <> <<0>>
+        ] do
+      assert decode.(content) == {:error, :corrupt}, inspect(content)
+    end
+  end
+end

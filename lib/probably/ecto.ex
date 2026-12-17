@@ -66,7 +66,7 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
 
     import Ecto.Query, only: [from: 2, where: 3]
 
-    alias Probably.{Bloom, Codec, CountMin, HLL, MinHash, MisraGries, Reservoir}
+    alias Probably.{Bloom, Codec, CountMin, HLL, KLL, MinHash, MisraGries, Reservoir}
 
     @doc """
     Merges a sketch into the one stored in `field`, holding a lock on the row.
@@ -137,6 +137,7 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
     defp type!(%MinHash{}), do: MinHash.Ecto
     defp type!(%MisraGries{}), do: MisraGries.Ecto
     defp type!(%Reservoir{}), do: Reservoir.Ecto
+    defp type!(%KLL{}), do: KLL.Ecto
     defp type!(other), do: raise(ArgumentError, "expected a sketch, got: #{inspect(other)}")
 
     defp params!(schema, field, type) do

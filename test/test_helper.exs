@@ -13,6 +13,7 @@ case System.fetch_env("DATABASE_URL") do
     Ecto.Migrator.up(TestRepo, 4, Probably.AddBuyers, log: false)
     Ecto.Migrator.up(TestRepo, 5, Probably.AddTopPages, log: false)
     Ecto.Migrator.up(TestRepo, 6, Probably.AddSampledVisits, log: false)
+    Ecto.Migrator.up(TestRepo, 7, Probably.AddResponseTimes, log: false)
     ExUnit.start()
 
   :error ->

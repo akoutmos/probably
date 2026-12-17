@@ -2,7 +2,7 @@ defmodule Probably.CodecLawsTest do
   use ExUnit.Case, async: true
   use Lynx.Case
 
-  alias Probably.{Blocks, Bloom, Codec, CountMin, HLL, MinHash, MisraGries, Reservoir}
+  alias Probably.{Blocks, Bloom, Codec, CountMin, HLL, KLL, MinHash, MisraGries, Reservoir}
 
   defp hll(p, registers), do: %HLL{precision: p, registers: registers}
   defp bloom(blocks, hashes, tree), do: %Bloom{blocks: blocks, hashes: hashes, tree: tree}
@@ -17,12 +17,26 @@ defmodule Probably.CodecLawsTest do
   defp reservoir(size, total, count, entries),
     do: %Reservoir{size: size, total: total, count: count, entries: entries}
 
+  defp kll(size, total, lowest, highest, over, under, room, levels) do
+    %KLL{
+      size: size,
+      total: total,
+      lowest: lowest,
+      highest: highest,
+      over: over,
+      under: under,
+      room: room,
+      levels: levels
+    }
+  end
+
   defp valid?(%HLL{} = hll), do: HLL.valid?(hll)
   defp valid?(%Bloom{} = bloom), do: Bloom.valid?(bloom)
   defp valid?(%CountMin{} = sketch), do: CountMin.valid?(sketch)
   defp valid?(%MinHash{} = sketch), do: MinHash.valid?(sketch)
   defp valid?(%MisraGries{} = sketch), do: MisraGries.valid?(sketch)
   defp valid?(%Reservoir{} = sketch), do: Reservoir.valid?(sketch)
+  defp valid?(%KLL{} = sketch), do: KLL.valid?(sketch)
   defp valid?(_), do: false
 
   defp decodes_safely?(term) do
@@ -39,6 +53,7 @@ defmodule Probably.CodecLawsTest do
   defp dump(MinHash, sketch), do: MinHash.Ecto.dump(sketch, nil, nil)
   defp dump(MisraGries, sketch), do: MisraGries.Ecto.dump(sketch, nil, nil)
   defp dump(Reservoir, sketch), do: Reservoir.Ecto.dump(sketch, nil, nil)
+  defp dump(KLL, sketch), do: KLL.Ecto.dump(sketch, nil, nil)
 
   defp load(HLL, column), do: HLL.Ecto.load(column, nil, nil)
   defp load(Bloom, column), do: Bloom.Ecto.load(column, nil, nil)
@@ -46,6 +61,7 @@ defmodule Probably.CodecLawsTest do
   defp load(MinHash, column), do: MinHash.Ecto.load(column, nil, nil)
   defp load(MisraGries, column), do: MisraGries.Ecto.load(column, nil, nil)
   defp load(Reservoir, column), do: Reservoir.Ecto.load(column, nil, nil)
+  defp load(KLL, column), do: KLL.Ecto.load(column, nil, nil)
 
   defp loads_what_it_dumped?(kind, sketch) do
     {:ok, column} = dump(kind, sketch)
@@ -71,6 +87,7 @@ defmodule Probably.CodecLawsTest do
       "kept/lemmas",
       "misra_gries/lemmas",
       "reservoir/lemmas",
+      "kll/lemmas",
       "codec/postlude"
     ]
 
@@ -82,6 +99,7 @@ defmodule Probably.CodecLawsTest do
     termination_suffix &Blocks.read_nodes/3, ~LEAN"partial_fixpoint"
     termination_suffix &Blocks.read_blocks/2, ~LEAN"partial_fixpoint"
     termination_suffix &Blocks.read_words/2, ~LEAN"partial_fixpoint"
+    termination_suffix &KLL.read/1, ~LEAN"partial_fixpoint"
 
     law hll_round_trips(p, registers),
       requires: HLL.valid?(hll(p, registers)),
@@ -168,6 +186,20 @@ defmodule Probably.CodecLawsTest do
       obtain ⟨encoded, encodes, decodes, _⟩ := ReservoirProof.round_trip good
       unfold «reservoir_round_trips:ensures/4»
       simp only [reservoir_eq, BlocksProof.ok_bind, encodes, decodes, Erlang.erlang.«=:=/2_self»]
+      """
+
+    law kll_round_trips(size, total, lowest, highest, over, under, room, levels),
+      requires: KLL.valid?(kll(size, total, lowest, highest, over, under, room, levels)),
+      ensures:
+        Codec.decode(Codec.encode(kll(size, total, lowest, highest, over, under, room, levels))) ===
+          {:ok, kll(size, total, lowest, highest, over, under, room, levels)},
+      proof: ~LEAN"""
+      unfold «kll_round_trips:requires/8» at requires
+      simp only [kll_eq, BlocksProof.ok_bind] at requires
+      obtain ⟨n, t, o, u, ls, rfl, rfl, rfl, rfl, rfl, rfl, good⟩ := KLLProof.good_of_valid requires
+      obtain ⟨encoded, encodes, decodes, _⟩ := KLLProof.round_trip good
+      unfold «kll_round_trips:ensures/8»
+      simp only [kll_eq, BlocksProof.ok_bind, encodes, decodes, Erlang.erlang.«=:=/2_self»]
       """
 
     law decoding_never_raises(term),
@@ -269,16 +301,34 @@ defmodule Probably.CodecLawsTest do
         Erlang.erlang.«=:=/2_self»]
       """
 
+    law ecto_kll_round_trips(size, total, lowest, highest, over, under, room, levels),
+      requires: KLL.valid?(kll(size, total, lowest, highest, over, under, room, levels)),
+      ensures:
+        loads_what_it_dumped?(
+          KLL,
+          kll(size, total, lowest, highest, over, under, room, levels)
+        ),
+      proof: ~LEAN"""
+      unfold «ecto_kll_round_trips:requires/8» at requires
+      simp only [kll_eq, BlocksProof.ok_bind] at requires
+      obtain ⟨n, t, o, u, ls, rfl, rfl, rfl, rfl, rfl, rfl, good⟩ := KLLProof.good_of_valid requires
+      obtain ⟨encoded, encodes, decodes, some⟩ := KLLProof.round_trip good
+      unfold «ecto_kll_round_trips:ensures/8» «loads_what_it_dumped?/2»
+      simp only [kll_eq, BlocksProof.ok_bind, dump_kll_eq, load_kll_eq,
+        EctoProof.dump_kll encodes, EctoProof.load_kll some decodes, Erlang.erlang.«=:=/2_self»]
+      """
+
     # Whatever the column holds, and whichever sketch it is meant for.
     law ecto_load_never_raises(column),
       ensures:
         loads_safely?(HLL, column) and loads_safely?(Bloom, column) and
           loads_safely?(CountMin, column) and loads_safely?(MinHash, column) and
-          loads_safely?(MisraGries, column) and loads_safely?(Reservoir, column),
+          loads_safely?(MisraGries, column) and loads_safely?(Reservoir, column) and
+          loads_safely?(KLL, column),
       proof: ~LEAN"""
       simp [«ecto_load_never_raises:ensures/1», loads_safely_hll, loads_safely_bloom,
         loads_safely_count_min, loads_safely_min_hash, loads_safely_misra_gries,
-        loads_safely_reservoir]
+        loads_safely_reservoir, loads_safely_kll]
       """
   end
 end

@@ -15,6 +15,7 @@ defmodule Probably.DailyStats do
     field :buyers, Probably.MinHash.Ecto, slots: 256
     field :top_pages, Probably.MisraGries.Ecto, size: 10_000
     field :sampled_visits, Probably.Reservoir.Ecto, size: 10_000
+    field :response_times, Probably.KLL.Ecto, size: 20_000
     timestamps(type: :utc_datetime_usec)
   end
 end
@@ -86,6 +87,17 @@ defmodule Probably.AddSampledVisits do
   def change do
     alter table(:daily_stats) do
       add :sampled_visits, :binary
+    end
+  end
+end
+
+defmodule Probably.AddResponseTimes do
+  @moduledoc false
+  use Ecto.Migration
+
+  def change do
+    alter table(:daily_stats) do
+      add :response_times, :binary
     end
   end
 end

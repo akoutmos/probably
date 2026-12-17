@@ -33,6 +33,37 @@ theorem byte_field (value : Int) (tail : List Bool) (low : 0 ≤ value) (high : 
 
 theorem bits_some (bits : List Bool) : ofBits bits ≠ .atom "nil" := nofun
 
+/-- Matching an integer either fails, or takes its bits from the front. -/
+theorem match_front (bits : List Bool) (width : Nat) :
+    matchInteger (ofBits bits) (.integer width) 1 Bool.false Bool.false = none ∨
+      ∃ (value : Nat) (rest : List Bool), value < 2 ^ width ∧ rest.length + width = bits.length ∧
+        matchInteger (ofBits bits) (.integer width) 1 Bool.false Bool.false =
+          some (.integer value, ofBits rest) := by
+  by_cases enough : width ≤ bits.length
+  · have bound := decodeInteger_lt (bits.take width)
+    rw [List.length_take, Nat.min_eq_left enough] at bound
+    exact .inr ⟨_, _, bound, by rw [List.length_drop]; omega, matchInteger_take bits width enough⟩
+  · exact .inl (by simp [matchInteger, ofBits, pack_toBits, enough])
+
+/-- What is safe whatever an integer is, and when there is none, is safe. -/
+theorem extract_safe (safe : Except Exception Term → Prop) {bits : List Bool} {width : Nat}
+    {body : Term → Term → Except Exception Term} {next : Unit → Except Exception Term}
+    (rest : safe (next ()))
+    (found : ∀ (value : Nat) (left : List Bool), value < 2 ^ width →
+      left.length + width = bits.length → safe (body (.integer value) (ofBits left))) :
+    safe (extract (matchInteger (ofBits bits) (.integer width) 1 Bool.false Bool.false) body
+      next) := by
+  rcases match_front bits width with none | ⟨value, left, small, length, same⟩
+  · rw [none]; exact rest
+  · rw [same, extract_some]; exact found value left small length
+
+/-- Clauses tried in order are safe when the later ones are, and the first is whenever what it
+falls through to is. -/
+theorem safe_first (first : (Unit → Except Exception Term) → Except Exception Term)
+    (others : Unit → Except Exception Term) (safe : Except Exception Term → Prop)
+    (rest : safe (others ())) (here : ∀ next : Unit → Except Exception Term,
+      safe (next ()) → safe (first next)) : safe (first others) := here others rest
+
 /-- Proves what encoding returns, from the bytes of the content and their checksum. -/
 macro "encodes" written:term ", " summed:term ", " whole:term : tactic => `(tactic| (
   have w8 := fun v : Int => segment v 8

@@ -56,6 +56,7 @@ defmodule Probably.MixProject do
           Probably.CountMin,
           Probably.MinHash,
           Probably.MisraGries,
+          Probably.KLL,
           Probably.Reservoir
         ],
         Ecto: [
@@ -65,6 +66,7 @@ defmodule Probably.MixProject do
           Probably.CountMin.Ecto,
           Probably.MinHash.Ecto,
           Probably.MisraGries.Ecto,
+          Probably.KLL.Ecto,
           Probably.Reservoir.Ecto
         ],
         "Storage and hashing": [Probably.Codec, Probably.Hash]

@@ -2,7 +2,7 @@ defmodule Probably.EctoTest do
   use ExUnit.Case, async: true
 
   alias Ecto.Changeset
-  alias Probably.{Bloom, Codec, CountMin, DailyStats, HLL, MinHash, MisraGries, Reservoir}
+  alias Probably.{Bloom, Codec, CountMin, DailyStats, HLL, KLL, MinHash, MisraGries, Reservoir}
 
   defp cast(field, value),
     do: Changeset.cast(%DailyStats{}, %{field => value}, [field])
@@ -33,6 +33,8 @@ defmodule Probably.EctoTest do
             {~r/:size in 1..65_535/, MisraGries.Ecto, size: "100"},
             {~r/:size in 1..10_000/, Reservoir.Ecto, size: 0},
             {~r/:size in 1..10_000/, Reservoir.Ecto, size: 10_001},
+            {~r/:size in 8..65_535/, KLL.Ecto, size: 7},
+            {~r/:size in 8..65_535/, KLL.Ecto, size: 200.0},
             {~r/is too large/, Bloom.Ecto, items: 10 ** 12}
           ] do
         assert_raise ArgumentError, message, fn -> type.init(opts) end
@@ -51,6 +53,7 @@ defmodule Probably.EctoTest do
       assert MinHash.Ecto.init([]).slots == MinHash.new().slots
       assert MisraGries.Ecto.init([]).size == MisraGries.new().size
       assert Reservoir.Ecto.init([]).size == Reservoir.new().size
+      assert KLL.Ecto.init([]).size == KLL.new().size
     end
 
     test "give the sizes that new/2 does" do
@@ -76,7 +79,8 @@ defmodule Probably.EctoTest do
             page_views: CountMin.add(CountMin.new(0.005), 1),
             buyers: MinHash.add(MinHash.new(256), 1),
             top_pages: MisraGries.add(MisraGries.new(10_000), 1),
-            sampled_visits: Reservoir.add(Reservoir.new(10_000), 1)
+            sampled_visits: Reservoir.add(Reservoir.new(10_000), 1),
+            response_times: KLL.add(KLL.new(20_000), 1)
           ] do
         assert %{valid?: true, changes: changes} = cast(field, sketch)
         assert changes == %{field => sketch}
@@ -107,6 +111,9 @@ defmodule Probably.EctoTest do
 
       assert errors(cast(:sampled_visits, Reservoir.new(100))) ==
                %{sampled_visits: ["must have size 10000"]}
+
+      assert errors(cast(:response_times, KLL.new())) ==
+               %{response_times: ["must have size 20000"]}
     end
 
     test "rejects bytes, malformed sketches, other sketches and other terms" do
@@ -116,6 +123,7 @@ defmodule Probably.EctoTest do
       min_hash = MinHash.new(256)
       misra_gries = MisraGries.new(10_000)
       reservoir = Reservoir.new(10_000)
+      kll = KLL.new(20_000)
 
       for {field, values} <- [
             visitors: [Codec.encode(hll), %{hll | registers: "short"}, bloom, count_min, min_hash],
@@ -123,7 +131,8 @@ defmodule Probably.EctoTest do
             page_views: [Codec.encode(count_min), %{count_min | tree: {}}, hll, bloom, min_hash],
             buyers: [Codec.encode(min_hash), %{min_hash | tree: {}}, hll, misra_gries],
             top_pages: [Codec.encode(misra_gries), %{misra_gries | counts: %{a: 1}}, hll, bloom],
-            sampled_visits: [Codec.encode(reservoir), %{reservoir | count: 1}, misra_gries]
+            sampled_visits: [Codec.encode(reservoir), %{reservoir | count: 1}, misra_gries],
+            response_times: [Codec.encode(kll), %{kll | levels: []}, reservoir]
           ],
           value <- values ++ ["text", 1, %{}, ~D[2026-12-16]] do
         refute cast(field, value).valid?
@@ -138,7 +147,8 @@ defmodule Probably.EctoTest do
       {CountMin.new(), CountMin.Ecto, []},
       {MinHash.new(), MinHash.Ecto, []},
       {MisraGries.new(), MisraGries.Ecto, []},
-      {Reservoir.new(), Reservoir.Ecto, []}
+      {Reservoir.new(), Reservoir.Ecto, []},
+      {KLL.new(), KLL.Ecto, []}
     ]
 
     for {sketch, type, opts} <- columns, {other, _, _} <- columns, sketch != other do
@@ -159,7 +169,8 @@ defmodule Probably.EctoTest do
           {CountMin.new(0.1), CountMin.Ecto, []},
           {MinHash.new(64), MinHash.Ecto, []},
           {MisraGries.new(5), MisraGries.Ecto, []},
-          {Reservoir.new(5), Reservoir.Ecto, []}
+          {Reservoir.new(5), Reservoir.Ecto, []},
+          {KLL.new(8), KLL.Ecto, []}
         ] do
       params = type.init(opts)
       assert {:ok, column} = type.dump(sketch, nil, params)
@@ -190,11 +201,13 @@ defmodule Probably.EctoStorageTest do
         field: :sampled_visits,
         empty: Probably.Reservoir.new(10_000),
         other: Probably.Reservoir.new(9)
-      }
+      },
+      # With room for all items too, so that the order of merges leaves no trace.
+      %{field: :response_times, empty: Probably.KLL.new(20_000), other: Probably.KLL.new(9)}
     ]
 
   alias Ecto.Changeset
-  alias Probably.{Bloom, DailyStats, HLL, Reservoir, TestRepo}
+  alias Probably.{Bloom, DailyStats, HLL, KLL, Reservoir, TestRepo}
 
   @moduletag :postgres
   @day ~D[2026-12-16]
@@ -205,7 +218,7 @@ defmodule Probably.EctoStorageTest do
     %{
       sketch: &fill(empty, &1),
       insert: &TestRepo.insert!(Map.put(%DailyStats{day: @day}, field, &1)),
-      stored: &Map.fetch!(TestRepo.get!(DailyStats, &1.id), field),
+      stored: &settled(Map.fetch!(TestRepo.get!(DailyStats, &1.id), field)),
       merge: &Probably.Ecto.merge(TestRepo, &1, field, &2),
       upsert:
         &Probably.Ecto.merge(TestRepo, %DailyStats{day: @day}, field, &1, conflict_target: :day)
@@ -217,7 +230,13 @@ defmodule Probably.EctoStorageTest do
     Enum.reduce(items, empty, &Reservoir.add_random(&2, &1, Probably.Hash.hash(&1)))
   end
 
-  defp fill(empty, items), do: Enum.into(items, empty)
+  defp fill(empty, items), do: settled(Enum.into(items, empty))
+
+  # The order in which items came is no part of what a sketch says.
+  defp settled(%KLL{levels: levels} = sketch),
+    do: %{sketch | levels: Enum.map(levels, &Enum.sort/1)}
+
+  defp settled(sketch), do: sketch
 
   test "round trips, with nil for nil", context do
     %{field: field, sketch: sketch, insert: insert, stored: stored} = context
@@ -243,8 +262,8 @@ defmodule Probably.EctoStorageTest do
     row = insert.(sketch.(1..1000))
     assert {:ok, %{^field => merged}} = merge.(row, sketch.(500..2000))
     # Both lots, as some sketches count those in both twice.
-    assert merged === sketch.(Enum.concat(1..1000, 500..2000))
-    assert stored.(row) === merged
+    assert settled(merged) === sketch.(Enum.concat(1..1000, 500..2000))
+    assert stored.(row) === settled(merged)
   end
 
   test "merge fills a column that was nil", context do
@@ -342,13 +361,13 @@ defmodule Probably.EctoStorageTest do
       TestRepo.delete_all(DailyStats)
 
       1..20
-      |> Task.async_stream(fn n -> {:ok, _} = upsert.(sketch.(["#{round}-#{n}"])) end,
+      |> Task.async_stream(fn n -> {:ok, _} = upsert.(sketch.([100 * round + n])) end,
         max_concurrency: 20
       )
       |> Stream.run()
 
       assert [%{^field => merged}] = TestRepo.all(DailyStats)
-      assert merged === sketch.(for n <- 1..20, do: "#{round}-#{n}")
+      assert settled(merged) === sketch.(for n <- 1..20, do: 100 * round + n)
     end
   end
 

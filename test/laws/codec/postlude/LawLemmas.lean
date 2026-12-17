@@ -33,6 +33,10 @@ theorem reservoir_eq (size total count entries : Term) : «reservoir/4» size to
     .ok (.map [(.atom "__struct__", .atom "Elixir.Probably.Reservoir"), (.atom "size", size),
       (.atom "total", total), (.atom "count", count), (.atom "entries", entries)]) := rfl
 
+theorem kll_eq (size total low high over under room levels : Term) :
+    «kll/8» size total low high over under room levels =
+      .ok (KLLProof.struct size total low high over under room levels) := rfl
+
 /-- `===` for what loading returns, when the map of counters is in another order. -/
 theorem found_equal {size total error : Nat} {es fs : EntriesProof.Entries}
     (distinct : EntriesProof.Distinct es) (perm : fs.Perm es) :
@@ -61,6 +65,9 @@ theorem valid_sketch {module : String} {sketch : Term} (is : Sketch module sketc
   | reservoir is =>
     obtain ⟨_, _, _, good, rfl⟩ := is
     simp [Term.getMapKeys, ReservoirProof.valid_of_good good]
+  | kll is =>
+    obtain ⟨_, _, _, _, _, _, _, good, rfl⟩ := is
+    simp [Term.getMapKeys, KLLProof.valid_of_good good]
 
 /-! The helpers for columns call the Ecto type of a sketch. -/
 
@@ -135,5 +142,15 @@ theorem load_reservoir_eq (column : Term) : «load/2» (.atom "Elixir.Probably.R
 theorem loads_safely_reservoir (column : Term) :
     «loads_safely?/2» (.atom "Elixir.Probably.Reservoir") column = .ok Term.true := by
   safely load_reservoir_eq, EctoProof.reservoir_loads column (loader := .atom "nil") (params := .atom "nil")
+
+theorem dump_kll_eq (sketch : Term) : «dump/2» (.atom "Elixir.Probably.KLL") sketch =
+    Elixir.Probably.KLL.Ecto.«dump/3» sketch (.atom "nil") (.atom "nil") := rfl
+
+theorem load_kll_eq (column : Term) : «load/2» (.atom "Elixir.Probably.KLL") column =
+    Elixir.Probably.KLL.Ecto.«load/3» column (.atom "nil") (.atom "nil") := rfl
+
+theorem loads_safely_kll (column : Term) :
+    «loads_safely?/2» (.atom "Elixir.Probably.KLL") column = .ok Term.true := by
+  safely load_kll_eq, EctoProof.kll_loads column (loader := .atom "nil") (params := .atom "nil")
 
 end Elixir.Probably.CodecLawsTest
