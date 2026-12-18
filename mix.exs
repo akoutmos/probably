@@ -2,7 +2,7 @@ defmodule Probably.MixProject do
   use Mix.Project
 
   # Compiling Lynx needs Lean, and takes minutes the first time. LAWS=0 leaves it
-  # out, for running only the tests in test/probably.
+  # out, and with it the laws, for running only the tests in test/probably.
   @laws System.get_env("LAWS") != "0"
   @source_url "https://github.com/akoutmos/probably"
 
@@ -19,6 +19,9 @@ defmodule Probably.MixProject do
       source_url: @source_url,
       homepage_url: "https://hex.pm/packages/probably",
       deps: deps(),
+      # The laws need Lynx to compile, so without it they are left out.
+      test_load_filters: [&test_file?/1],
+      test_ignore_filters: [&String.starts_with?(&1, "test/laws/")],
       package: package(),
       docs: docs(),
       dialyzer: dialyzer()
@@ -26,6 +29,11 @@ defmodule Probably.MixProject do
   end
 
   def application, do: [extra_applications: [:logger]]
+
+  defp test_file?(path),
+    do:
+      String.ends_with?(path, "_test.exs") and
+        (@laws or not String.starts_with?(path, "test/laws/"))
 
   defp package do
     [

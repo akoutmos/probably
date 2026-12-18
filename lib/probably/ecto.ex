@@ -106,17 +106,20 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
         )
 
     Returns `{:ok, struct}` with the merged sketch, or `{:error, changeset}`.
-    Returns `{:error, :incompatible}` when the stored sketch has another size, or
-    when there is none yet and the given one lacks the size the field asks for.
+    Returns `{:error, :incompatible}` when the stored sketch has another size, when
+    there is none yet and the given one lacks the size the field asks for, and when
+    the given one is not valid.
 
     Raises `ArgumentError`, before anything reaches the database, when `sketch` is
     not a sketch or is a `Probably.BinaryFuse`, when `field` is not of the Ecto type
-    of that sketch, and when `struct` has no value for the primary key or the
-    conflict target.
+    of that sketch, when `struct` has no value for the primary key or the conflict
+    target, and when the schema has no primary key and no `:conflict_target` is given.
 
     It joins the surrounding transaction when there is one, and the row then
     stays locked until that ends. If one transaction merges into several rows,
-    always do so in the same order, or two of them may deadlock.
+    always do so in the same order, or two of them may deadlock. An error then
+    aborts the surrounding transaction too, as Ecto does for any transaction
+    inside another.
 
     ## Options
 
@@ -196,6 +199,11 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
         {:ok, merged} -> {:ok, merged}
         _ -> {:error, :incompatible}
       end
+    end
+
+    defp locked_row(schema, _struct, []) do
+      raise ArgumentError,
+            "expected #{inspect(schema)} to have a primary key, or a :conflict_target"
     end
 
     defp locked_row(schema, struct, keys) do

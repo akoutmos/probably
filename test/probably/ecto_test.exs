@@ -217,6 +217,43 @@ defmodule Probably.EctoTest do
     end
   end
 
+  # Ecto saves a change only when the new value is not equal to the old one.
+  test "a change to a sketch that is only == to the stored one is saved" do
+    stored = %DailyStats{response_times: KLL.add_all(KLL.new(20_000), [1, 2, 3])}
+    floats = KLL.add_all(KLL.new(20_000), [1.0, 2.0, 3.0])
+    assert floats == stored.response_times
+
+    assert Changeset.change(stored, response_times: floats).changes == %{response_times: floats}
+    assert Changeset.change(stored, response_times: stored.response_times).changes == %{}
+  end
+
+  test "merging refuses a sketch that is not valid, also into a stored one" do
+    params = HLL.Ecto.init(precision: 12)
+    broken = %HLL{precision: 12, registers: <<>>}
+    one = HLL.add(HLL.new(12), 1)
+
+    assert HLL.Ecto.merge(nil, broken, params) == :error
+    assert HLL.Ecto.merge(HLL.new(12), broken, params) == :error
+    assert HLL.Ecto.merge(HLL.new(12), one, params) == {:ok, one}
+  end
+
+  defmodule Keyless do
+    use Ecto.Schema
+
+    @primary_key false
+    schema "daily_stats" do
+      field :visitors, HLL.Ecto, precision: 12
+    end
+  end
+
+  test "merging needs a key to find the row by" do
+    for {struct, opts} <- [{%Keyless{}, []}, {%DailyStats{}, [conflict_target: []]}] do
+      assert_raise ArgumentError, ~r/primary key, or a :conflict_target/, fn ->
+        Probably.Ecto.merge(Probably.TestRepo, struct, :visitors, HLL.new(12), opts)
+      end
+    end
+  end
+
   test "sketches of another size still load and save" do
     for {sketch, type, opts} <- [
           {HLL.new(10), HLL.Ecto, []},
