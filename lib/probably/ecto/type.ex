@@ -81,7 +81,7 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
         def type(_params), do: :binary
 
         defp warn_unknown(opts, known),
-          do: Probably.Ecto.Type.warn_unknown(opts, known, __MODULE__)
+          do: unquote(__MODULE__).warn_unknown(opts, known, __MODULE__)
 
         # Only sketches, never bytes: what is cast comes from outside, so accepting
         # an encoded sketch would let a form submission forge one.
