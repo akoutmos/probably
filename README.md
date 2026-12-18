@@ -450,6 +450,10 @@ mix run bench/hll.exs          # timings, and others in bench
 DATABASE_URL=ecto://postgres:postgres@localhost/probably_test mix test   # everything
 ```
 
+[CONTRIBUTING.md](https://github.com/akoutmos/probably/blob/master/CONTRIBUTING.md) has the rest: what to
+check before a pull request, how to add a sketch, why things are the way they are, and how to work on the
+proofs.
+
 ## Attribution
 
 The sketches are implementations of, or variations on:
