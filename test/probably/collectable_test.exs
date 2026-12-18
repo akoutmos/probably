@@ -15,7 +15,7 @@ defmodule Probably.CollectableTest do
           MinHash.new(16),
           MisraGries.new(8),
           Reservoir.new(8),
-          KLL.new(8),
+          KLL.new(64),
           IBLT.new(4)
         ] do
       assert_raise RuntimeError, "stopped", fn -> Enum.into(items, empty) end

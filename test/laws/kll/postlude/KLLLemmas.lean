@@ -133,7 +133,7 @@ theorem add_returns {size total over under : Nat} {low high x : Term} {ls : Leve
   simp only [Int.cast_ofNat_Int] at total'
   -- Everything that is known before it is decided whether to compact.
   obtain ⟨low', high', some, most, lowest, highest, isLow, isHigh, bounds, filled, topped, within,
-      weighed, share, room⟩ : ∃ low' high' : Term, 8 ≤ size ∧ size ≤ 65535 ∧
+      weighed, share, room⟩ : ∃ low' high' : Term, 64 ≤ size ∧ size ≤ 65535 ∧
         «lower/2» low x = .ok low' ∧ «higher/2» high x = .ok high' ∧ IsItem low' ∧ IsItem high' ∧
         Bounds low high x low' high' ∧ ls ≠ [] ∧ Topped (push x ls) ∧
         Within (Between low' high') (push x ls) ∧ weight 1 (push x ls) = total + 1 ∧
@@ -156,7 +156,7 @@ theorem add_returns {size total over under : Nat} {low high x : Term} {ls : Leve
       · rintro rfl; exact full.topped
       · rw [push_weight, full.weight]; omega
       · rw [push_moved]; exact full.share
-  have some' : (8 : Int) ≤ size := by omega
+  have some' : (64 : Int) ≤ size := by omega
   have most' : (size : Int) ≤ 65535 := by omega
   by_cases more : 1 < limit size ls - held ls
   · -- There is room, so the item is all that changes.
@@ -215,7 +215,7 @@ theorem join_returns : ∀ ls ks : Levels,
       rfl
 
 theorem merge_step {size t t' o u o' u' : Nat} {low high low' high' : Term} {r r' : Int}
-    {ls ks : Levels} (some : 8 ≤ size) (most : size ≤ 65535)
+    {ls ks : Levels} (some : 64 ≤ size) (most : size ≤ 65535)
     (small : t + t' ≤ 72057594037927935) {newLow newHigh : Term}
     (lowest : «lower/2» low low' = .ok newLow) (highest : «higher/2» high high' = .ok newHigh) :
     «merge/2»
@@ -225,7 +225,7 @@ theorem merge_step {size t t' o u o' u' : Nat} {low high low' high' : Term} {r r
           (enc ks)) =
       «fit/7» (.integer size) (.integer (t + t' : Nat)) newLow newHigh (.integer (o + o' : Nat))
         (.integer (u + u' : Nat)) (enc (join ls ks)) := by
-  have some' : (8 : Int) ≤ size := by omega
+  have some' : (64 : Int) ≤ size := by omega
   have most' : (size : Int) ≤ 65535 := by omega
   unfold «merge/2»
   simp only [Term.getMapKeys]
@@ -277,10 +277,10 @@ theorem fit_fits {size total over under : Nat} {low high : Term} {ls : Levels}
     Erlang.erlang.«>/2_integers», room', ite_true, Except.guard_ok, Term.true]
   rfl
 
-theorem new_returns {size : Nat} (some : 8 ≤ size) (most : size ≤ 65535) :
+theorem new_returns {size : Nat} (some : 64 ≤ size) (most : size ≤ 65535) :
     «new/1» (.integer size) =
       .ok (sketch size 0 (.atom "nil") (.atom "nil") 0 0 [[]]) := by
-  have some' : (8 : Int) ≤ size := by omega
+  have some' : (64 : Int) ≤ size := by omega
   have most' : (size : Int) ≤ 65535 := by omega
   have room : (limit size [[]] : Int) - held [[]] = size := by
     simp [limit, capacities, shrink, held]

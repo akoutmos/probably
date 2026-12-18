@@ -40,18 +40,18 @@ theorem shrink_most {size : Nat} (ls : Levels) : ∀ (capacity least : Nat) (cs 
     · exact under
     · exact all c mem
 
-theorem least_bounds {size : Nat} (some : 8 ≤ size) : 2 ≤ least size ∧ least size ≤ size := by
+theorem least_bounds {size : Nat} (some : 64 ≤ size) : 2 ≤ least size ∧ least size ≤ size := by
   unfold least; omega
 
 theorem capacities_length (size : Nat) (ls : Levels) :
     (capacities size ls).length = ls.length := by simp [capacities, shrink_length]
 
-theorem capacities_least {size : Nat} (some : 8 ≤ size) (ls : Levels) :
+theorem capacities_least {size : Nat} (some : 64 ≤ size) (ls : Levels) :
     ∀ c ∈ capacities size ls, least size ≤ c :=
   shrink_least ls size (least size) [] (least_bounds some).2 (by simp)
 
 /-- No level is meant for more items than the size. -/
-theorem limit_most {size : Nat} (some : 8 ≤ size) (ls : Levels) :
+theorem limit_most {size : Nat} (some : 64 ≤ size) (ls : Levels) :
     limit size ls ≤ size * ls.length := by
   have most := shrink_most (size := size) ls size (least size) [] (Nat.le_refl _)
     (least_bounds some).2 (by simp)
@@ -134,7 +134,7 @@ theorem Full.off {size total over under : Nat} {low high : Term} {ls : Levels}
 /-! What holds for empty sketches too. -/
 
 theorem Good.some {size total over under : Nat} {low high : Term} {ls : Levels}
-    (good : Good size total low high over under ls) : 8 ≤ size ∧ size ≤ 65535 := by
+    (good : Good size total low high over under ls) : 64 ≤ size ∧ size ≤ 65535 := by
   cases good with
   | empty some most => exact ⟨some, most⟩
   | full full => exact ⟨full.some, full.most⟩

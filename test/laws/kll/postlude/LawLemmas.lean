@@ -12,11 +12,11 @@ open Lynx KLLProof
 /-! What the preconditions of the laws give. -/
 
 theorem size_valid {size : Term} (valid : «size?/1» size = .ok Term.true) :
-    ∃ n : Nat, size = .integer n ∧ 8 ≤ n ∧ n ≤ 65535 := by
+    ∃ n : Nat, size = .integer n ∧ 64 ≤ n ∧ n ≤ 65535 := by
   unfold «size?/1» at valid
   cases size <;> simp at valid
   rename_i n
-  by_cases some : 8 ≤ n
+  by_cases some : 64 ≤ n
   case neg => simp [some] at valid
   by_cases most : n ≤ 65535
   case neg => simp [some, most] at valid
@@ -266,7 +266,7 @@ theorem add_all_returns {size : Nat} (items : List Term) : ∀ {over under : Nat
     simp [-Int.natCast_add] at rest
     exact rest
 
-theorem from_list_returns {size : Nat} (some : 8 ≤ size) (most : size ≤ 65535)
+theorem from_list_returns {size : Nat} (some : 64 ≤ size) (most : size ≤ 65535)
     {items : List Term} (all : ∀ x ∈ items, IsItem x) (small : items.length ≤ 72057594037927935) :
     ∃ (low high : Term) (over under : Nat) (ls : Levels),
       «from_list/2» (.integer size) (Term.list items) =

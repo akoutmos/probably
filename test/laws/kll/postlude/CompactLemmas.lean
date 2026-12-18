@@ -132,7 +132,7 @@ structure Follows (over under : Nat) (ls : Levels) (over' under' : Nat) (ls' : L
   fall : ∀ p, Down p → count p 1 ls + under ≤ count p 1 ls' + under'
   within : ∀ p, Within p ls → Within p ls'
 
-theorem fit_returns {size total : Nat} {low high : Term} (some : 8 ≤ size) (most : size ≤ 65535)
+theorem fit_returns {size total : Nat} {low high : Term} (some : 64 ≤ size) (most : size ≤ 65535)
     (positive : 1 ≤ total) (small : total ≤ 72057594037927935) (lowest : IsItem low)
     (highest : IsItem high) : ∀ (n : Nat) (over under : Nat) (ls : Levels), held ls ≤ n →
       Topped ls → Within (Between low high) ls → weight 1 ls = total →

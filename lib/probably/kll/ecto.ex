@@ -11,7 +11,7 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
 
     ## Options
 
-      * `:size` - the size of new values, from 8 to 65,535. Defaults to 200
+      * `:size` - the size of new values, from 64 to 65,535. Defaults to 200
 
     Each item that is kept takes 9 bytes. With the default, a row takes up to 2 KB for
     200 items, and 8 KB for a million.
@@ -24,11 +24,11 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
     @impl true
     def init(opts) do
       case Keyword.get(opts, :size, 200) do
-        size when size in 8..65_535 ->
+        size when size in 64..65_535 ->
           %{size: size}
 
         size ->
-          raise ArgumentError, "expected :size in 8..65_535, got: #{inspect(size)}"
+          raise ArgumentError, "expected :size in 64..65_535, got: #{inspect(size)}"
       end
     end
 

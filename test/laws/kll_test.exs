@@ -10,7 +10,7 @@ defmodule Probably.KLLLawsTest do
 
   defp from_list(size, items), do: KLL.add_all(KLL.new(size), items)
 
-  defp size?(size), do: is_integer(size) and size >= 8 and size <= 65_535
+  defp size?(size), do: is_integer(size) and size >= 64 and size <= 65_535
   defp natural?(n), do: is_integer(n) and n >= 0
   defp share?(share), do: is_number(share) and share >= 0 and share <= 1
 

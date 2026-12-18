@@ -84,7 +84,7 @@ defmodule Probably.KLL do
           levels: [[item()], ...]
         }
 
-  @min_size 8
+  @min_size 64
   @max_size 65_535
   # As high as the counters of other sketches go, which is over 72 quadrillion.
   @max_total bsl(1, 56) - 1
@@ -104,8 +104,9 @@ defmodule Probably.KLL do
   @doc """
   An empty sketch.
 
-  The size is from 8 to 65,535, and the error halves when it doubles. A sketch keeps
-  a few times as many items. Only sketches of the same size can be merged.
+  The size is from 64 to 65,535, and the error halves when it doubles. A sketch keeps
+  a few times as many items. Only sketches of the same size can be merged. Below 64,
+  the limit that `error/1` gives could be more than the total.
   """
   @spec new(pos_integer()) :: t()
   def new(size \\ 200) when is_size(size) do

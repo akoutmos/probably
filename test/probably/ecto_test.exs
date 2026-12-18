@@ -55,9 +55,9 @@ defmodule Probably.EctoTest do
             {~r/:size in 1..65_535/, MisraGries.Ecto, size: "100"},
             {~r/:size in 1..10_000/, Reservoir.Ecto, size: 0},
             {~r/:size in 1..10_000/, Reservoir.Ecto, size: 10_001},
-            {~r/:size in 8..65_535/, KLL.Ecto, size: 7},
-            {~r/:size in 8..65_535/, KLL.Ecto, size: 65_536},
-            {~r/:size in 8..65_535/, KLL.Ecto, size: 200.0},
+            {~r/:size in 64..65_535/, KLL.Ecto, size: 63},
+            {~r/:size in 64..65_535/, KLL.Ecto, size: 65_536},
+            {~r/:size in 64..65_535/, KLL.Ecto, size: 200.0},
             {~r/:differences in 1..1_000_000/, IBLT.Ecto, differences: 0},
             {~r/:differences in 1..1_000_000/, IBLT.Ecto, differences: 1_000_001},
             {~r/:differences in 1..1_000_000/, IBLT.Ecto, differences: nil},
@@ -83,7 +83,7 @@ defmodule Probably.EctoTest do
             {MisraGries.Ecto, [size: 65_535], :size, 65_535},
             {Reservoir.Ecto, [size: 1], :size, 1},
             {Reservoir.Ecto, [size: 10_000], :size, 10_000},
-            {KLL.Ecto, [size: 8], :size, 8},
+            {KLL.Ecto, [size: 64], :size, 64},
             {KLL.Ecto, [size: 65_535], :size, 65_535},
             {IBLT.Ecto, [differences: 1], :differences, 1},
             {IBLT.Ecto, [differences: 1_000_000], :differences, 1_000_000},
@@ -297,7 +297,7 @@ defmodule Probably.EctoTest do
           {MinHash.new(64), MinHash.Ecto, []},
           {MisraGries.new(5), MisraGries.Ecto, []},
           {Reservoir.new(5), Reservoir.Ecto, []},
-          {KLL.new(8), KLL.Ecto, []},
+          {KLL.new(64), KLL.Ecto, []},
           {IBLT.new(5), IBLT.Ecto, []},
           {BinaryFuse.new([1], 16), BinaryFuse.Ecto, []}
         ] do
@@ -315,7 +315,7 @@ defmodule Probably.EctoTest do
     buyers: {MinHash.new(256), MinHash.new(64)},
     top_pages: {MisraGries.new(10_000), MisraGries.new(9)},
     sampled_visits: {Reservoir.new(10_000), Reservoir.new(9)},
-    response_times: {KLL.new(20_000), KLL.new(9)},
+    response_times: {KLL.new(20_000), KLL.new(64)},
     customer_ids: {IBLT.new(20), IBLT.new(2)}
   ]
 
@@ -441,7 +441,7 @@ defmodule Probably.EctoStorageTest do
         other: Probably.Reservoir.new(9)
       },
       # With room for all items too, so that the order of merges leaves no trace.
-      %{field: :response_times, empty: Probably.KLL.new(20_000), other: Probably.KLL.new(9)},
+      %{field: :response_times, empty: Probably.KLL.new(20_000), other: Probably.KLL.new(64)},
       %{field: :customer_ids, empty: Probably.IBLT.new(20), other: Probably.IBLT.new(2)}
     ]
 

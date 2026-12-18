@@ -18,7 +18,7 @@ abbrev struct (size total low high over under room levels : Term) : Term :=
 /-- What `valid?/1` checks when there are items. The error is at most what the items moved,
 because compacting a level moves at least `least size` times its weight. -/
 structure Full (size total : Nat) (low high : Term) (over under : Nat) (ls : Levels) : Prop where
-  some : 8 ≤ size
+  some : 64 ≤ size
   most : size ≤ 65535
   positive : 1 ≤ total
   small : total ≤ 72057594037927935
@@ -32,7 +32,7 @@ structure Full (size total : Nat) (low high : Term) (over under : Nat) (ls : Lev
 
 /-- A sketch that is empty, or has items. -/
 inductive Good : (size total : Nat) → (low high : Term) → (over under : Nat) → Levels → Prop
-  | empty {size : Nat} (some : 8 ≤ size) (most : size ≤ 65535) :
+  | empty {size : Nat} (some : 64 ≤ size) (most : size ≤ 65535) :
     Good size 0 (.atom "nil") (.atom "nil") 0 0 [[]]
   | full {size total over under : Nat} {low high : Term} {ls : Levels}
     (full : Full size total low high over under ls) : Good size total low high over under ls
@@ -45,7 +45,7 @@ abbrev sketch (size total : Nat) (low high : Term) (over under : Nat) (ls : Leve
 /-- What the guards of the second clause check. -/
 def fullGuard (size total low high over under room : Term) : Except Exception Term :=
   Except.andAlso (Erlang.erlang.«is_integer/1» size)
-    (Except.andAlso (Erlang.erlang.«>=/2» size (.integer 8))
+    (Except.andAlso (Erlang.erlang.«>=/2» size (.integer 64))
       (Except.andAlso (Erlang.erlang.«=</2» size (.integer 65535))
         (Except.andAlso (Erlang.erlang.«is_integer/1» total)
           (Except.andAlso (Erlang.erlang.«>/2» total (.integer 0))
@@ -95,21 +95,21 @@ theorem zero_guard (size low high over under room : Term) :
     fullGuard size (.integer 0) low high over under room = .ok Term.false := by
   unfold fullGuard
   cases size with
-  | integer n => by_cases some : 8 ≤ n <;> by_cases most : n ≤ 65535 <;> simp [some, most]
+  | integer n => by_cases some : 64 ≤ n <;> by_cases most : n ≤ 65535 <;> simp [some, most]
   | _ => simp
 
 /-- Whether a term is a size: some number, or not. -/
 theorem size_cases (t : Term) :
-    (∃ n : Nat, 8 ≤ n ∧ n ≤ 65535 ∧ t = .integer n) ∧
+    (∃ n : Nat, 64 ≤ n ∧ n ≤ 65535 ∧ t = .integer n) ∧
         Except.andAlso (Erlang.erlang.«is_integer/1» t)
-          (Except.andAlso (Erlang.erlang.«>=/2» t (.integer 8))
+          (Except.andAlso (Erlang.erlang.«>=/2» t (.integer 64))
             (Erlang.erlang.«=</2» t (.integer 65535))) = .ok (.atom "true") ∨
       Except.andAlso (Erlang.erlang.«is_integer/1» t)
-        (Except.andAlso (Erlang.erlang.«>=/2» t (.integer 8))
+        (Except.andAlso (Erlang.erlang.«>=/2» t (.integer 64))
           (Erlang.erlang.«=</2» t (.integer 65535))) = .ok (.atom "false") := by
   cases t with
   | integer n =>
-    by_cases some : 8 ≤ n
+    by_cases some : 64 ≤ n
     · by_cases most : n ≤ 65535
       · refine .inl ⟨⟨n.toNat, by omega, by omega, ?_⟩, by simp [some, most]⟩
         rw [Int.toNat_of_nonneg (by omega)]
@@ -119,7 +119,7 @@ theorem size_cases (t : Term) :
 
 /-- An empty sketch must be like a new one. -/
 theorem valid_zero (size low high over under room levels : Term) :
-    ((∃ n : Nat, 8 ≤ n ∧ n ≤ 65535 ∧ size = .integer n ∧ room = .integer n) ∧
+    ((∃ n : Nat, 64 ≤ n ∧ n ≤ 65535 ∧ size = .integer n ∧ room = .integer n) ∧
       low = .atom "nil" ∧ high = .atom "nil" ∧ over = .integer 0 ∧ under = .integer 0 ∧
       levels = enc [[]] ∧
       «valid?/1» (struct size (.integer 0) low high over under room levels) = .ok Term.true) ∨
@@ -137,7 +137,7 @@ theorem valid_zero (size low high over under room levels : Term) :
         Erlang.erlang.«=:=/2» size room = .ok (.atom "false") := by
       simp only [Erlang.erlang.«=:=/2»]; split <;> simp
     rcases size_cases room with ⟨⟨n, some, most, rfl⟩, _⟩ | failed
-    · have low : (8 : Int) ≤ n := by omega
+    · have low : (64 : Int) ≤ n := by omega
       have high : (n : Int) ≤ 65535 := by omega
       rcases equal with same | other
       · have : size = .integer n := by
@@ -187,13 +187,13 @@ theorem full_body {size total over under : Nat} {low high : Term} {room : Int} {
   · exact .inr ⟨fun good => bad good.1, by simp [returned]⟩
 
 theorem full_guard {size total over under : Nat} {low high : Term} {room : Int}
-    (some : 8 ≤ size) (most : size ≤ 65535) (positive : 1 ≤ total)
+    (some : 64 ≤ size) (most : size ≤ 65535) (positive : 1 ≤ total)
     (small : total ≤ 72057594037927935) (lowest : IsItem low) (highest : IsItem high)
     (more : 0 < room) :
     fullGuard (.integer size) (.integer total) low high (.integer over) (.integer under)
       (.integer room) = .ok Term.true := by
   unfold fullGuard
-  simp [show (8 : Int) ≤ size by omega, show (size : Int) ≤ 65535 by omega,
+  simp [show (64 : Int) ≤ size by omega, show (size : Int) ≤ 65535 by omega,
     show total ≠ 0 by omega, show (total : Int) ≤ 72057594037927935 by omega,
     guard_of_item lowest, guard_of_item highest, more]
 
@@ -204,7 +204,7 @@ theorem valid_of_good {size total over under : Nat} {low high : Term} {ls : Leve
   | empty some most =>
     have room : (limit size [[]] : Int) - held [[]] = size := by
       simp [limit, capacities, shrink, held]
-    have low' : (8 : Int) ≤ size := by omega
+    have low' : (64 : Int) ≤ size := by omega
     have high' : (size : Int) ≤ 65535 := by omega
     rw [sketch, room]
     rcases valid_zero (.integer size) (.atom "nil") (.atom "nil") (.integer 0) (.integer 0)
@@ -296,7 +296,7 @@ theorem good_of_valid {size total low high over under room levels : Term}
     unfold fullGuard at passed
     simp only [Term.true, Except.andAlso_eq_true] at passed
     obtain ⟨p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14⟩ := passed
-    obtain ⟨n, some, most, rfl⟩ : ∃ n : Nat, 8 ≤ n ∧ n ≤ 65535 ∧ size = .integer n := by
+    obtain ⟨n, some, most, rfl⟩ : ∃ n : Nat, 64 ≤ n ∧ n ≤ 65535 ∧ size = .integer n := by
       rcases size_cases size with ⟨found, _⟩ | no
       · exact found
       · rw [p1, p2, p3] at no; simp at no
@@ -351,7 +351,7 @@ theorem guard_either (size total : Nat) (low high : Term) (over under : Nat) (ro
       fullGuard (.integer size) (.integer total) low high (.integer over) (.integer under)
         (.integer room) = .ok Term.false := by
   unfold fullGuard
-  by_cases some : (8 : Int) ≤ size
+  by_cases some : (64 : Int) ≤ size
   case neg => exact .inr (by simp [some])
   by_cases most : (size : Int) ≤ 65535
   case neg => exact .inr (by simp [some, most])
