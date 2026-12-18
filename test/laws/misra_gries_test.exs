@@ -1,6 +1,5 @@
 defmodule Probably.MisraGriesLawsTest do
-  use ExUnit.Case, async: true
-  use Lynx.Case
+  use Probably.LawCase
 
   alias Probably.MisraGries
 
