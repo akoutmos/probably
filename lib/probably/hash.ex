@@ -38,7 +38,8 @@ defmodule Probably.Hash do
   @doc """
   Hashes a term to an integer in `0..2**58 - 1`.
 
-  Terms are told apart as `===` does, so `1` and `1.0` are different items.
+  Terms are told apart as `===` does, so `1` and `1.0` are different items. The one
+  exception is `0.0` and `-0.0`, which hash the same.
   """
   @spec hash(term()) :: non_neg_integer()
   def hash(atom) when is_atom(atom), do: mix({:probably_atom, Atom.to_string(atom)})

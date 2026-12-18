@@ -18,11 +18,13 @@ defmodule Probably.KLL do
   the 98.8th. With the default size, that is typically off by 0.3 points. How far
   apart the values at those ranks are depends on your data.
 
-  `error/1` gives a hard limit, as a number of items. That no rank is ever off by
-  more is proven for every input in `test/laws/kll_test.exs`, as is that every
-  quantile is an item that was added, and that the lowest, the highest and the total
-  are exact. How much closer the estimates typically are is *not* proven. It relies
-  on chance and is covered by statistical tests.
+  `error/1` gives a hard limit, as a number of items. That no rank from `at_most/2`
+  is ever off by more is proven for every input in `test/laws/kll_test.exs`, through
+  any adding and merging, and that the total is exact. For a sketch made from one
+  list it is also proven that quantiles are that close, that every quantile is an
+  item that was added, and that the lowest and the highest are exact. How much closer
+  the estimates typically are is *not* proven. It relies on chance and is covered by
+  statistical tests.
 
   | Size | Typical error | Limit at a million items | Encoded |
   |---|---|---|---|

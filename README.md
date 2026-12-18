@@ -37,7 +37,7 @@ Structures like that are called sketches. Probably has nine:
 | Which items were added most often? | `Probably.MisraGries` | 200 items and their counts | Never too high, and at most 1% of the total too low |
 | What are the median and the 99th percentile? | `Probably.KLL` | 8 KB | Typically by 0.3 points, and never by more than it says |
 | What does a random sample look like? | `Probably.Reservoir` | 1,000 items | Shares of the sample typically by up to 1.6 points |
-| Which items differ between these two sets? | `Probably.IBLT` | 7 KB for 100 differences | Finds all of them, or says that there are too many |
+| Which items differ between these two sets? | `Probably.IBLT` | 7 KB for 100 differences | Finds all of them or says that there are too many, but for a tiny chance of a wrong answer |
 
 These are the defaults. All of them can be made more accurate, or smaller.
 
@@ -336,11 +336,13 @@ The laws of this library are checked by [Lynx](https://github.com/josevalim/lynx
 the compiled code to Lean and verifies a proof about it. They hold for every input, not for a sample.
 Among them:
 
-- Merging gives exactly the sketch of all the items, in any order, for all but Misra-Gries and KLL.
+- Merging gives exactly the sketch of all the items, in any order, for every sketch that merges
+  except Misra-Gries and KLL.
 - A Bloom filter has no false negatives, and neither has a binary fuse filter.
 - A Count-Min estimate is never too low, and a Misra-Gries one never too high.
 - Misra-Gries is too low by at most its error, and finds every item that is frequent enough.
-- No rank of KLL is off by more than its error, in any order and after any merges.
+- No rank of KLL is off by more than its error. For `Probably.KLL.at_most/2` that holds in any order
+  and after any merges.
 - A reservoir keeps exactly the items that drew the lowest random numbers.
 - Items in both sets leave no trace when two IBLTs are compared.
 - Decoding an encoded sketch returns the same sketch. Decoding anything else returns an error or a

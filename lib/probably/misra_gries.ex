@@ -17,8 +17,9 @@ defmodule Probably.MisraGries do
       count is off by more than 1% of everything added.
     * So every item that makes up more than that is in the sketch.
 
-  All of it still holds after merging sketches, in any order and any number of
-  times.
+  The first three still hold after merging sketches, in any order and any number of
+  times. The last is proven for a sketch made from one list, and after merges it
+  follows from the first three.
 
   ## Items
 

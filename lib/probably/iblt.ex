@@ -23,8 +23,9 @@ defmodule Probably.IBLT do
 
   `test/laws/iblt_test.exs` proves for every input that items in both sets have no
   influence at all, however many there are. Also proven is that the answer accounts
-  for the whole difference: a table of only the items it lists is *exactly* the
-  difference between the two. A wrong answer would take several items of which the
+  for the whole difference: when both are sets, a table of only the items it lists is
+  *exactly* the difference between the two. With items added more than once, the
+  same holds for `entries/1` and its counts. A wrong answer would take several items of which the
   32-bit hashes, added up, happen to fit. How often there is an answer is a statement
   about random hashes, so it is tested.
 
