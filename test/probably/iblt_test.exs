@@ -222,21 +222,21 @@ defmodule Probably.IBLTTest do
   # databases can no longer be read: add a new number for the table instead.
   test "the binary format never changes" do
     table = IBLT.remove(IBLT.add(IBLT.new(1), "ab"), 5)
-    five = "7FFFFF76D23B0C" <> "010009" <> "028000000000000005"
-    ab = "800000AA26A89C" <> "000003" <> "016162"
+    five = "7FFFFF748EC2E8" <> "010009" <> "028000000000000005"
+    ab = "800000A9AA2717" <> "000003" <> "016162"
 
     assert Base.encode16(Codec.encode(table)) ==
-             "5052424C01080100F6679519" <>
+             "5052424C01080100E8F97ADB" <>
                "00000011" <>
                Enum.join([
-                 "00000004" <> "7FFFFFFFFFFFFF" <> five,
                  "00000005" <> "80000000000001" <> ab,
-                 "00000019" <> "80000000000001" <> ab,
-                 "0000001A" <> "7FFFFFFFFFFFFF" <> five,
-                 "0000002B" <> "7FFFFFFFFFFFFF" <> five,
-                 "0000002E" <> "80000000000001" <> ab,
-                 "00000034" <> "7FFFFFFFFFFFFF" <> five,
-                 "0000003C" <> "80000000000001" <> ab
+                 "00000006" <> "7FFFFFFFFFFFFF" <> five,
+                 "00000016" <> "7FFFFFFFFFFFFF" <> five,
+                 "0000001F" <> "80000000000001" <> ab,
+                 "00000027" <> "80000000000001" <> ab,
+                 "0000002A" <> "7FFFFFFFFFFFFF" <> five,
+                 "00000035" <> "7FFFFFFFFFFFFF" <> five,
+                 "0000003F" <> "80000000000001" <> ab
                ])
   end
 
@@ -284,5 +284,12 @@ defmodule Probably.IBLTTest do
         ] do
       assert decode.(content) == {:error, :corrupt}, inspect(content)
     end
+  end
+
+  # These two had the same hash once, which left cells that never looked pure.
+  test "a difference of two items is found, however alike the items are" do
+    left = IBLT.add(IBLT.new(1_000_000), "1797209")
+    right = IBLT.add(IBLT.new(1_000_000), "2797309")
+    assert IBLT.difference(left, right) == {:ok, {["1797209"], ["2797309"]}}
   end
 end

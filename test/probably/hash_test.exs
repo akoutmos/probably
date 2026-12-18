@@ -24,6 +24,26 @@ defmodule Probably.HashTest do
     end
   end
 
+  # phash2 can give nearly the same value for strings that differ in a few bytes, and
+  # it did for both calls, so that once its lowest bits were shifted away these pairs
+  # had the same hash. A random 58-bit hash has none among millions of items.
+  test "strings that phash2 nearly confuses get different hashes" do
+    for {a, b} <- [
+          {"1797209", "2797309"},
+          {"1709604", "2709704"},
+          {"1909624", "2909724"},
+          {"1997229", "2997329"},
+          {"1798209", "2798309"},
+          {"1998229", "2998329"},
+          {"509F6", "609F7"}
+        ] do
+      assert Hash.hash(a) != Hash.hash(b), "#{a} and #{b} have the same hash"
+    end
+
+    hashes = for n <- 1_700_000..2_999_999, do: Hash.hash(Integer.to_string(n))
+    assert length(Enum.uniq(hashes)) == length(hashes)
+  end
+
   test "an atom is not the string of its name" do
     for name <- ["a", "nil", "Elixir.Probably"] do
       assert Hash.hash(String.to_atom(name)) != Hash.hash(name)

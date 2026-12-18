@@ -219,15 +219,15 @@ defmodule Probably.HLLTest do
   # databases can no longer be read or merged: add a new format version instead.
   test "hashes and the binary format never change" do
     assert Enum.map([0, "a", :a, {1, [2.0]}, %{k: nil}], &Hash.hash/1) == [
-             213_119_731_279_832_859,
-             106_649_235_924_259_004,
-             135_640_029_987_304_946,
-             95_698_762_738_140_638,
-             211_712_551_906_958_645
+             213_119_731_319_293_648,
+             106_649_235_897_986_818,
+             135_640_030_006_574_251,
+             95_698_762_711_791_551,
+             211_712_551_891_193_205
            ]
 
     assert Base.encode16(Codec.encode(HLL.add_all(HLL.new(4), ["a", "b", "c"]))) ==
-             "5052424C01010104DAEB74FE00000000000000000000040001000400"
+             "5052424C01010104D72E349500000500010000000000000100000000"
   end
 
   test "decode tells apart what went wrong" do

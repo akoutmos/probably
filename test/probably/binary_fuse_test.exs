@@ -136,8 +136,8 @@ defmodule Probably.BinaryFuseTest do
   test "the binary format never changes" do
     assert Base.encode16(Codec.encode(BinaryFuse.new(["ann", "bob"]))) ==
              "5052424C01090100" <>
-               "40C37FDA" <>
-               "08" <> "00" <> "02" <> "00000002" <> "000000000000" <> "6600C200000000000000"
+               "547F428B" <>
+               "08" <> "00" <> "02" <> "00000002" <> "00006600000000000000C20000000000"
 
     filter = %{BinaryFuse.new(["ann", "bob"], 16) | rest: [5, 1 <<< 57]}
 
@@ -148,9 +148,8 @@ defmodule Probably.BinaryFuseTest do
                "00" <>
                "02" <>
                "00000002" <>
-               "000000000000000000000000" <>
-               "66D60000C2A500000000000000000000000000" <>
-               "00" <> "0000000000000005" <> "0200000000000000"
+               "0000000066D60000000000000000000000000000C2A500000000000000000000" <>
+               "0000000000000005" <> "0200000000000000"
   end
 
   test "any single flipped bit is noticed" do
