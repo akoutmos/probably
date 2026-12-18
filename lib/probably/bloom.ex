@@ -78,6 +78,9 @@ defmodule Probably.Bloom do
   Filters only merge when they have the same size, so make the ones you intend
   to merge with the same arguments, and expect as many items as they will have
   together.
+
+  Raises `ArgumentError` when the filter would have more than `2 ** 25` blocks, or
+  3.7 GB, which is about 3 billion items at an error rate of 1%.
   """
   @spec new(pos_integer(), float()) :: t()
   def new(items, error_rate \\ 0.01)
@@ -96,7 +99,7 @@ defmodule Probably.Bloom do
 
   @doc """
   An empty filter of `blocks` times 896 bits, where every item sets `hashes` of
-  them. Use `new/2` to have them computed.
+  them. Use `new/2` to have them computed. There are at most `2 ** 25` blocks.
   """
   @spec sized(pos_integer(), 1..32) :: t()
   def sized(blocks, hashes) when is_size(blocks, hashes) do

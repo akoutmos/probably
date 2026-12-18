@@ -29,8 +29,9 @@ defmodule Probably.CountMin do
 
   ## Merging counts everything again
 
-  Unlike with the other sketches, merging a sketch twice counts its items twice.
-  Make sure that a job that is retried does not merge what it already merged.
+  Unlike with `Probably.HLL`, `Probably.Bloom` and `Probably.MinHash`, merging a
+  sketch twice counts its items twice. Make sure that a job that is retried does not
+  merge what it already merged.
 
   ## Representation
 

@@ -9,7 +9,7 @@ defmodule Probably.IBLT do
 
   Its size depends on the number of *differences*, and not on that of the items. Two
   systems with a million ids each, of which up to 100 are only in one of them, can
-  find those by sending a table of 6 KB instead of all ids. Both make a table of
+  find those by sending a table of 7 KB instead of all ids. Both make a table of
   their own ids, one sends it to the other, and `difference/2` does the rest.
 
   ## When there are too many differences
@@ -56,6 +56,7 @@ defmodule Probably.IBLT do
 
   # There are four rows of `width` cells, and an item has one cell in each. Cells
   # without anything in them are left out, so equal tables are equal terms.
+  @typedoc "A table of four rows of `width` cells."
   @type t :: %IBLT{
           width: pos_integer(),
           cells: %{non_neg_integer() => {integer(), integer(), integer()}}
@@ -107,7 +108,7 @@ defmodule Probably.IBLT do
   @doc """
   Adds one item.
 
-  Raises `ArgumentError` when the item is not a 64-bit integer or a string of at most
+  Raises `ArgumentError` when the item is not a 64-bit integer or a binary of at most
   255 bytes.
   """
   @spec add(t(), item()) :: t()
@@ -118,6 +119,8 @@ defmodule Probably.IBLT do
 
   Taking out an item that is not in there is fine too. The table then has one less
   than none of it, which adding it makes up for.
+
+  Raises `ArgumentError` for the same items as `add/2`.
   """
   @spec remove(t(), item()) :: t()
   def remove(%IBLT{} = table, item), do: change(table, item, -1)

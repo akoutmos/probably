@@ -8,8 +8,8 @@ defmodule Probably.Hash do
 
   The hash joins two `:erlang.phash2/2` calls, the second one salted. A single
   call gives at most 32 bits, which starts to collide after tens of thousands of
-  items. 58 bits is the most that stays a small integer on the 64-bit BEAM, so
-  hashing never allocates a bignum.
+  items. 58 bits still fit in a small integer on the 64-bit BEAM, so hashing never
+  allocates a bignum.
 
   `phash2` gives the same result on every node, architecture and OTP release,
   which is what makes it safe to store sketches and merge them later.

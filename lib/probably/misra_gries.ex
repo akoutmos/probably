@@ -59,6 +59,7 @@ defmodule Probably.MisraGries do
   @typedoc "An integer of at most 64 bits, or a binary of at most 65,535 bytes."
   @type item :: integer() | binary()
 
+  @typedoc "A sketch that keeps up to twice `size` items, with their counts."
   @type t :: %MisraGries{
           size: pos_integer(),
           counts: %{item() => pos_integer()},
@@ -88,8 +89,8 @@ defmodule Probably.MisraGries do
   The amount is a non-negative integer, so it can also be something to sum up,
   such as bytes or cents.
 
-  Raises `ArgumentError` when the item is not a string or a 64-bit integer, and when
-  the total gets over `2 ** 56 - 1`.
+  Raises `ArgumentError` when the item is not a 64-bit integer or a binary of at most
+  65,535 bytes, and when the total gets over `2 ** 56 - 1`.
   """
   @spec add(t(), item(), non_neg_integer()) :: t()
   def add(sketch, item, amount \\ 1)

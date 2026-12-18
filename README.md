@@ -208,7 +208,7 @@ iex> Probably.MisraGries.top(pages, 2)
 ### KLL: what are the median and the 99th percentile?
 
 For response times, order values and file sizes, where an average says little. Quantiles are items
-that were added, and `error/1` says how far off a rank can be at most:
+that were added, and `Probably.KLL.error/1` says how far off a rank can be at most:
 
 ```elixir
 iex> times = Probably.KLL.new() |> Probably.KLL.add_all([120, 80, 95, 310, 88])
@@ -321,8 +321,9 @@ from(s in DailyStats, where: s.day >= ^monday and not is_nil(s.visitors), select
 
 Four things to know:
 
-- **Always use `merge/5`.** Loading a sketch, adding to it and saving it with `Repo.update/2` loses
-  items when two processes do it at once. In a Bloom filter that means missing items that were added.
+- **Always use `Probably.Ecto.merge/5`.** Loading a sketch, adding to it and saving it with
+  `Repo.update/2` loses items when two processes do it at once. In a Bloom filter that means missing
+  items that were added.
 - **Not every merge can be retried.** Count-Min, Misra-Gries, KLL and IBLT count the same items again.
   So does the total of a reservoir, though its sample stays the same.
 - **Each merge rewrites the whole column.** Merge in batches, and prefer a row per day or per customer
@@ -366,7 +367,8 @@ asking include the time to hash an item:
 | Reservoir | 0.08 µs | 2 µs for the sample | 32 µs | 28 µs | 54 µs |
 | IBLT | 0.47 µs | 91 µs to find 100 differences | 25 µs | 34 µs | 25 µs |
 
-Run `mix run bench/hll.exs`, or any of the others in `bench`, for those of your machine.
+Run `mix run bench/hll.exs`, or any of the others in `bench`, for those of your machine. The scripts
+for KLL, IBLT and the binary fuse filter use integers.
 
 ## Development
 

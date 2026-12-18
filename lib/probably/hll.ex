@@ -28,6 +28,7 @@ defmodule Probably.HLL do
   @enforce_keys [:precision, :registers]
   defstruct [:precision, :registers]
 
+  @typedoc "A sketch with `2 ** precision` registers."
   @type t :: %HLL{precision: 4..16, registers: binary()}
 
   @hash_bits Probably.Hash.bits()

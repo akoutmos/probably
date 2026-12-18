@@ -58,6 +58,7 @@ defmodule Probably.Reservoir do
   # Entries are items with the number they drew, from the highest number to the
   # lowest. The first is the one to beat once there are `size` of them, so most
   # items of a long stream take no more than a comparison.
+  @typedoc "A sample of at most `size` items, and how many were added."
   @type t :: %Reservoir{
           size: pos_integer(),
           total: non_neg_integer(),
@@ -91,7 +92,8 @@ defmodule Probably.Reservoir do
   The random number comes from `:rand`, so a sample can be repeated by calling
   `:rand.seed/2` first.
 
-  Raises `ArgumentError` when the item is not a string or a 64-bit integer.
+  Raises `ArgumentError` when the item is not a 64-bit integer or a binary of at most
+  65,535 bytes.
   """
   @spec add(t(), item()) :: t()
   def add(%Reservoir{} = sketch, item),

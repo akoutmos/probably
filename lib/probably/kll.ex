@@ -29,7 +29,7 @@ defmodule Probably.KLL do
   | 100 | 0.5% | 11% | 4 KB |
   | 200 (default) | 0.3% | 5% | 8 KB |
   | 400 | 0.13% | 2% | 16 KB |
-  | 800 | 0.06% | 1% | 29 KB |
+  | 800 | 0.07% | 1% | 29 KB |
 
   ## Items
 
@@ -68,6 +68,7 @@ defmodule Probably.KLL do
 
   # Estimates are too high by at most `over`, and too low by at most `under`. The
   # `room` is how many items can be added before a level must be compacted, plus one.
+  @typedoc "A sketch of `size`, which keeps a few times as many items."
   @type t :: %KLL{
           size: pos_integer(),
           total: non_neg_integer(),

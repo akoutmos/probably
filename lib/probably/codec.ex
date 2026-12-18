@@ -15,14 +15,14 @@ defmodule Probably.Codec do
   | Sketch | Number | Parameter | Content |
   |---|---|---|---|
   | `Probably.HLL` | 1 | precision | registers, one byte each |
-  | `Probably.Bloom` | 2 | bits per item | blocks of 112 bytes, as 16 big-endian words of 56 bits |
+  | `Probably.Bloom` | 2 | hashes, the number of bits each item sets | blocks of 112 bytes, as 16 big-endian words of 56 bits |
   | `Probably.CountMin` | 3 | depth | counters row by row, as big-endian words of 56 bits |
   | `Probably.MinHash` | 4 | none, so 0 | slots, as big-endian words of 56 bits |
   | `Probably.MisraGries` | 5 | none, so 0 | size in 2 bytes, total and error in 8 bytes each, and then the items in order, with their counts |
   | `Probably.Reservoir` | 6 | none, so 0 | size in 2 bytes, total in 8 bytes, and then the items with the random numbers they drew, from high to low |
   | `Probably.KLL` | 7 | none, so 0 | size in 2 bytes, total, over and under in 8 bytes each, and then lists of items: the lowest and the highest, and one for each level |
   | `Probably.IBLT` | 8 | none, so 0 | width in 4 bytes, and then the cells in use, in order |
-  | `Probably.BinaryFuse` | 9 | none, so 0 | bits, seed and segment bits in 1 byte each, segments in 4 bytes, the fingerprints cell by cell, and then the hashes that are not among them in 8 bytes each, from low to high |
+  | `Probably.BinaryFuse` | 9 | none, so 0 | bits, seed and segment bits in 1 byte each, the number of segments less two in 4 bytes, the fingerprints cell by cell, and then the hashes that are not among them in 8 bytes each, from low to high |
 
   All numbers are big-endian. An item is a byte 0 and the integer plus `2 ** 63` in 8
   bytes, or a byte 1, the number of bytes of a binary in 2 bytes, and the binary. The
@@ -32,9 +32,11 @@ defmodule Probably.Codec do
   them is a byte 0 and an integer as above, or a byte 1 and a float in 8 bytes. The
   first list is empty when the sketch is.
 
-  A cell of `Probably.IBLT` is its place in 4 bytes, the count and the sum of the hashes
-  in 7 bytes each, both plus `2 ** 55`, and the sum of the items: a byte that is 1 when
-  it is below zero, its number of bytes in 2 bytes, and the number without its sign.
+  A cell of `Probably.IBLT` is its place in 4 bytes, the count and the sum of the lowest
+  32 bits of the hashes in 7 bytes each, both plus `2 ** 55`, and the sum of the items:
+  a byte that is 1 when it is below zero, its number of bytes in 2 bytes, and the number
+  without its sign. In that sum an integer counts as itself plus `2 ** 63 + 2 ** 65`,
+  and a binary as the number its bytes make with a byte 1 in front.
 
   The checksum is `:erlang.phash2({{sketch, parameter}, content}, 2 ** 32)`, with the
   number of the sketch. It must include that, as the contents of several look alike.
@@ -70,6 +72,7 @@ defmodule Probably.Codec do
   @max_depth 32
   @max_slots 65_536
 
+  @typedoc "Any of the nine sketches."
   @type sketch ::
           HLL.t()
           | Bloom.t()
@@ -80,6 +83,7 @@ defmodule Probably.Codec do
           | KLL.t()
           | IBLT.t()
           | BinaryFuse.t()
+  @typedoc "Why `decode/1` failed. It explains each."
   @type reason :: :invalid | :corrupt | :unsupported_version
 
   @doc "Encodes a sketch."

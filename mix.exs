@@ -29,8 +29,9 @@ defmodule Probably.MixProject do
 
   defp package do
     [
-      # hex.pm shows the README from the package, so the images it references are packaged too
-      files: ~w(lib images mix.exs .formatter.exs README.md LICENSE CHANGELOG.md VERSION),
+      # hex.pm shows the README from the package, so the images and the guide it references
+      # are packaged too
+      files: ~w(lib images guides mix.exs .formatter.exs README.md LICENSE CHANGELOG.md VERSION),
       licenses: ["MIT"],
       maintainers: ["Alex Koutmos"],
       links: %{

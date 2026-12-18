@@ -109,6 +109,11 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
     Returns `{:error, :incompatible}` when the stored sketch has another size, or
     when there is none yet and the given one lacks the size the field asks for.
 
+    Raises `ArgumentError`, before anything reaches the database, when `sketch` is
+    not a sketch or is a `Probably.BinaryFuse`, when `field` is not of the Ecto type
+    of that sketch, and when `struct` has no value for the primary key or the
+    conflict target.
+
     It joins the surrounding transaction when there is one, and the row then
     stays locked until that ends. If one transaction merges into several rows,
     always do so in the same order, or two of them may deadlock.

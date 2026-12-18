@@ -23,8 +23,8 @@ laws.
 
 1. Not for Misra-Gries and KLL. What they keep depends a little on the order. What holds in any
    order, and after any merges, are their guarantees below. For Misra-Gries `merge_commutes` does hold.
-2. Not for Count-Min, Misra-Gries, KLL and IBLT, which count. Merging a reservoir again only changes
-   its total, see `merging_again_keeps_the_sample`.
+2. Not for Count-Min, Misra-Gries, KLL, IBLT and reservoirs, which count. Merging a reservoir again
+   only changes its total, see `merging_again_keeps_the_sample`.
 3. Stated for Count-Min, Misra-Gries and KLL. For the others, `sharding_is_exact` covers it.
 
 A binary fuse filter has no adding and no merging. The rest of the table holds for it too.

@@ -19,8 +19,8 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
       * `:differences` - how many differences new values are made for, up to
         1,000,000. Defaults to 100
 
-    A row with many items takes about 40 bytes for each difference and 2 KB more, when
-    the items are integers. With the default that is 6 KB.
+    A row with many items takes about 45 bytes for each difference and 2 KB more, when
+    the items are integers. With the default that is 7 KB.
     """
 
     use Probably.Ecto.Type, sketch: Probably.IBLT
