@@ -19,7 +19,8 @@ defmodule Probably.MixProject do
       source_url: @source_url,
       homepage_url: "https://hex.pm/packages/probably",
       deps: deps(),
-      # The laws need Lynx to compile, so without it they are left out.
+      # The laws need Lynx to compile, so without it they are left out. Elixir 1.18
+      # ignores these, and needs `LAWS=0 mix test test/probably`.
       test_load_filters: [&test_file?/1],
       test_ignore_filters: [&String.starts_with?(&1, "test/laws/")],
       package: package(),

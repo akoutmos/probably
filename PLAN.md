@@ -296,7 +296,7 @@ Lynx 0.4.0 is weeks old, and both 0.3.0 and 0.4.0 list breaking changes. Keep it
 Install [Elan](https://github.com/leanprover/elan), which reads `lean-toolchain`. The first
 `mix test` compiles Lynx's Lean code, which took about seven minutes on a small cloud machine and 90
 seconds on an Apple M5 Pro. That is so even with `--exclude laws`, as compiling Lynx needs Lean.
-`LAWS=0 mix test` leaves Lynx and the laws out, which is what CI does. `mix help Lynx` prints a
+`LAWS=0 mix test test/probably` leaves Lynx and the laws out, which is what CI does. From Elixir 1.19 on, `LAWS=0 mix test` does too. `mix help Lynx` prints a
 full guide.
 
 ```console

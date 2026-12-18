@@ -378,7 +378,7 @@ Without Lean, everything but the proofs runs with:
 
 ```console
 LAWS=0 mix deps.get
-LAWS=0 mix test
+LAWS=0 mix test test/probably
 ```
 
 The proofs need [Elan](https://github.com/leanprover/elan), Lean's toolchain manager. The first run
