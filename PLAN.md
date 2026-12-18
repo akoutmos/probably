@@ -32,6 +32,7 @@ Made by the owner:
 - The fields that settings give, such as `precision`, `size` and `width`, are public and can be read. The other fields of a sketch are internal. Each `@typedoc` says which is which. Decided on 2026-12-18.
 - CI checks every law again with all six checkers that come with Lean, in a job of its own. Decided on 2026-12-18.
 - KLL sizes start at 64, not 8. Below that, the limit from `error/1` could be more than the total: 147% for 10,000 items at size 8. Decided on 2026-12-18.
+- `new/2` sizes Bloom filters by the exact error rate of a block, not by the usual estimate from how full blocks are on average. The estimate is too low, as fuller blocks add more errors than emptier ones save: by 0.7% at an error rate of 1% and 4.8% at 0.0001%. Being exact costs 0.15% more bits at 1% and 0.5% at 0.0001%. Done before the first release, as sizes cannot change after it. Decided on 2026-12-18.
 
 Made while building, and open to change:
 
@@ -51,7 +52,7 @@ Made while building, and open to change:
 | Bloom columns are sized by `:items` and `:error_rate`, like `new/2` | Nobody knows block counts by heart. It makes the sizes `new/2` gives part of the storage format, so a test pins them |
 | `cast` accepts sketch structs only, never bytes | Cast input comes from outside, so bytes would let a form submission forge a sketch |
 | Ecto is optional | The core stays free of dependencies |
-| Bloom filters are blocked: an item only touches one block of 896 bits | Twice as fast to add to, as one small tuple is copied. Costs 2% more bits at an error rate of 1%, 8% at 0.01%, which `new/2` adds |
+| Bloom filters are blocked: an item only touches one block of 896 bits | Twice as fast to add to, as one small tuple is copied. Costs 2% more bits at an error rate of 1%, 9% at 0.01%, which `new/2` adds |
 | Count-Min counters stop at their maximum | They could not wrap without undercounting. With 56 bits the maximum is 72 quadrillion, so it hardly matters |
 | Count-Min is not blocked: an item's counters can be anywhere in their rows | Blocks would save time, but the textbook guarantee relies on independent rows |
 | Its columns come from a generator seeded by both halves of the hash | Double hashing made all 4 rows of 16 collide 250 times too often. The generator did as well as a separate hash per row |
@@ -123,7 +124,8 @@ Made while building, and open to change:
   reservoirs, after adding a test.
 - The fast tests and the database tests pass on Elixir 1.18.4, 1.19.4 and 1.20.5, also from a clean copy
   after the last four structures.
-- Bloom filters have the error rate they were made for, from 10% down to 0.0001%.
+- Bloom filters have the error rate they were made for, from 10% down to 0.0001%. The sizes from `new/2`
+  are the smallest with that rate, as worked out a second way that only adds chances.
 - Timings of a Bloom filter for a million items at 1%, on an Apple M5 Pro, hashing included: 240 ns
   to add, 70 ns to look up, 1.3 ms to merge, 1.8 ms to encode, 7.5 ms to decode. It takes 1.5 MB in
   memory and 1.2 MB encoded.

@@ -9,7 +9,8 @@ defmodule Probably.BloomTest do
 
   # The error rate is a statement about random hashes, so it is measured rather
   # than proven, for several kinds of items. The bounds allow for four standard
-  # deviations of chance and for filters being filled a bit unevenly.
+  # deviations of chance, and for one filter being filled more unevenly than
+  # filters are on average.
   test "the error rate is the one asked for" do
     kinds = [& &1, &"user-#{&1}", &{:user, &1}]
 
@@ -24,6 +25,45 @@ defmodule Probably.BloomTest do
 
       assert wrong / probes < allowed, "#{wrong / probes} for #{items} items at #{rate}"
     end
+  end
+
+  # The error rate of the size `new/2` picks, worked out another way: for each bit
+  # an item sets, how many bits of a block are set, as a distribution. A query's
+  # bits are then all set with the chance (set / 896) ** hashes. This only adds
+  # chances, while `new/2` also subtracts them, which can lose precision.
+  test "the size is the smallest with the error rate asked for" do
+    items = 1_000_000
+
+    for rate <- [0.5, 0.1, 0.01, 0.001, 0.0001, 0.000001] do
+      %Bloom{blocks: blocks, hashes: hashes} = Bloom.new(items, rate)
+      assert expected_rate(items / blocks, hashes) <= rate * 1.000001
+      assert expected_rate(items / (blocks - 1), hashes) > rate
+    end
+  end
+
+  # With a Poisson number of items in a block, as they fall into blocks at random.
+  defp expected_rate(load, hashes) do
+    most = ceil(load + 14 * :math.sqrt(load) + 14)
+    set = [1.0 | List.duplicate(0.0, 896)]
+
+    {rate, _set, _chance} =
+      Enum.reduce(0..most, {0.0, set, :math.exp(-load)}, fn items, {rate, set, chance} ->
+        wrong =
+          set
+          |> Enum.with_index()
+          |> Enum.reduce(0.0, fn {p, bits}, sum -> sum + p * (bits / 896) ** hashes end)
+
+        set = Enum.reduce(1..hashes, set, fn _bit, set -> set_one(set) end)
+        {rate + chance * wrong, set, chance * load / (items + 1)}
+      end)
+
+    rate
+  end
+
+  defp set_one(set) do
+    Enum.zip_with([set, [0.0 | set], 0..896], fn [same, one_more, bits] ->
+      same * bits / 896 + one_more * (896 - bits + 1) / 896
+    end)
   end
 
   test "blocking costs few extra bits" do
@@ -180,10 +220,10 @@ defmodule Probably.BloomTest do
           {1_000, 0.01, 11, 7},
           {100_000, 0.1, 539, 3},
           {1_000_000, 0.5, 1611, 1},
-          {1_000_000, 0.01, 10_905, 7},
-          {1_000_000, 0.001, 16_769, 10},
-          {1_000_000, 0.0001, 23_167, 12},
-          {1_000_000, 0.000001, 38_314, 17}
+          {1_000_000, 0.01, 10_921, 7},
+          {1_000_000, 0.001, 16_808, 10},
+          {1_000_000, 0.0001, 23_234, 12},
+          {1_000_000, 0.000001, 38_489, 17}
         ] do
       assert %Bloom{blocks: ^blocks, hashes: ^hashes} = Bloom.new(items, rate)
     end
@@ -197,13 +237,13 @@ defmodule Probably.BloomTest do
 
     for {rate, hashes, sizes} <- [
           {0.5, 1, [1, 2, 199, 16_102, 1_232_462]},
-          {0.1, 3, [1, 6, 665, 53_813, 4_118_959]},
-          {0.05, 4, [1, 8, 866, 70_126, 5_367_611]},
-          {0.01, 7, [1, 11, 1347, 109_044, 8_346_541]},
-          {0.001, 10, [1, 17, 2071, 167_690, 12_835_504]},
-          {0.0001, 12, [1, 24, 2861, 231_663, 17_732_183]},
-          {0.00001, 15, [1, 31, 3739, 302_787, 23_176_276]},
-          {0.000001, 17, [1, 39, 4731, 383_138, 29_326_578]}
+          {0.1, 3, [1, 6, 665, 53_840, 4_121_021]},
+          {0.05, 4, [1, 8, 867, 70_178, 5_371_639]},
+          {0.01, 7, [1, 11, 1349, 109_207, 8_358_986]},
+          {0.001, 10, [1, 17, 2075, 168_075, 12_864_983]},
+          {0.0001, 12, [1, 24, 2869, 232_339, 17_783_905]},
+          {0.00001, 15, [1, 31, 3753, 303_949, 23_265_206]},
+          {0.000001, 17, [1, 39, 4752, 384_890, 29_460_653]}
         ],
         {items, blocks} <- Enum.zip(items, sizes) do
       assert %Bloom{blocks: ^blocks, hashes: ^hashes} = Bloom.new(items, rate)

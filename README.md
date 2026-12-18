@@ -257,10 +257,10 @@ options of its Ecto type. Sizes are those of the encoded sketch, which is what a
 | | `precision: 12` | Typically by 1.6% | 4 KB |
 | | `precision: 14` (default) | Typically by 0.8% | 16 KB |
 | | `precision: 16` | Typically by 0.4% | 66 KB |
-| Bloom filter, for a million items | `error_rate: 0.1` | About 1 in 10 items that were not added get a "yes" | 0.6 MB |
-| | `error_rate: 0.01` (default) | About 1 in 100 | 1.2 MB |
-| | `error_rate: 0.001` | About 1 in 1,000 | 1.9 MB |
-| | `error_rate: 0.0001` | About 1 in 10,000 | 2.6 MB |
+| Bloom filter, for a million items | `error_rate: 0.1` | 1 in 10 items that were not added get a "yes" | 0.6 MB |
+| | `error_rate: 0.01` (default) | 1 in 100 | 1.2 MB |
+| | `error_rate: 0.001` | 1 in 1,000 | 1.9 MB |
+| | `error_rate: 0.0001` | 1 in 10,000 | 2.6 MB |
 | Binary fuse filter, for a million items | `bits: 8` (default) | 1 in 256 items that are not in the set get a "yes" | 1.2 MB |
 | | `bits: 16` | 1 in 65,536 | 2.3 MB |
 | Count-Min | `error: 0.01` | 99% of estimates at most 1% of the total too high | 10 KB |
@@ -288,7 +288,8 @@ options of its Ecto type. Sizes are those of the encoded sketch, which is what a
 | | `differences: 1_000` | Finds up to 1,000 | 49 KB |
 | | `differences: 10_000` | Finds up to 10,000 | 450 KB |
 
-Filters grow with the number of items they are for, and the other sketches do not. Misra-Gries and
+Filters grow with the number of items they are for, and the other sketches do not. Their error
+rates are exact, as an average over all the items they could be given. Misra-Gries and
 KLL give the limit for the sketch at hand with `error/1`, and it is proven that no answer is off by
 more. MinHash and reservoirs are off the most for similarities and shares near one half, and by less
 elsewhere. The other numbers were measured or are textbook guarantees, and the docs of each sketch

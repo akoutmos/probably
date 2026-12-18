@@ -35,8 +35,9 @@ defmodule Probably.Bloom do
   so adding an item copies a few small tuples and never the whole filter.
 
   Keeping an item to one block costs accuracy, as some blocks fill up more than
-  others. `new/2` makes up for it: 2% more bits at an error rate of 1%, and 8%
-  more at 0.01%.
+  others. `new/2` makes up for it: 2% more bits at an error rate of 1%, and 9%
+  more at 0.01%. It works out the error rate of such a filter exactly, rather than
+  from how full blocks are on average, which gives a rate up to 5% too low.
   """
 
   import Bitwise
@@ -248,8 +249,7 @@ defmodule Probably.Bloom do
     hashes = rounded_log2(error_rate * error_rate, 0, 2.0)
 
     Enum.max(
-      for hashes <- max(hashes - 4, 1)..(hashes + 1),
-          do: {load(0.0, @most_load, error_rate, wrong_rates(hashes), 50), hashes}
+      for hashes <- max(hashes - 4, 1)..(hashes + 1), do: {load_at(error_rate, hashes), hashes}
     )
   end
 
@@ -259,9 +259,19 @@ defmodule Probably.Bloom do
 
   defp rounded_log2(_square, n, _bound), do: n
 
+  # How full a block is on average gives an error rate quickly, but one that is too
+  # low, as fuller blocks add more errors than emptier ones save. The load it allows
+  # is then too high, and bounds the search for the exact one, which only needs the
+  # exact rates of blocks that hold up to that many items.
+  defp load_at(error_rate, hashes) do
+    highest = load(0.0, @most_load, error_rate, average_rates(hashes), 50)
+    exact = exact_rates(hashes, min(ceil(highest + spread(highest)), @most_items))
+    load(0.0, highest, error_rate, exact, 50)
+  end
+
   # The chance that an item that was not added is reported, for a block that holds
-  # 0, 1, 2... items: that each of its bits is one of those the items set.
-  defp wrong_rates(hashes) do
+  # 0, 1, 2... items, if each bit of the block were set as often as on average.
+  defp average_rates(hashes) do
     kept = power(1 - 1 / @block_bits, hashes)
 
     {rates, _unset} =
@@ -271,6 +281,53 @@ defmodule Probably.Bloom do
 
     List.to_tuple(rates)
   end
+
+  # The same chance, exactly, for a block that holds 0, 1, 2... `most` items. Each
+  # item sets `hashes` bits picked at random, sometimes the same ones, and the item
+  # looked up checks as many. When those are q different bits, the chance that the
+  # t bits set before include all of them is the sum over j of
+  # (-1) ** j * binomial(q, j) * (1 - j / 896) ** t. As t is items * hashes, the
+  # rate is a sum of `hashes + 1` powers of the number of items.
+  defp exact_rates(hashes, most) do
+    weights = weights(hashes)
+    ratios = for j <- 0..hashes, do: power(1 - j / @block_bits, hashes)
+
+    {rates, _powers} =
+      Enum.map_reduce(0..most, List.duplicate(1.0, hashes + 1), fn _items, powers ->
+        rate = Enum.zip_reduce(weights, powers, 0.0, &(&3 + &1 * &2))
+        {min(max(rate, 0.0), 1.0), Enum.zip_with(powers, ratios, &(&1 * &2))}
+      end)
+
+    List.to_tuple(rates)
+  end
+
+  # (-1) ** j times the sum over q of binomial(q, j) times the chance that the bits
+  # an item checks are q different ones.
+  defp weights(hashes) do
+    distinct = distinct(hashes)
+
+    for j <- 0..hashes do
+      sum =
+        distinct
+        |> Enum.drop(j)
+        |> Enum.with_index(j)
+        |> Enum.reduce(0.0, fn {chance, q}, sum -> sum + chance * binomial(q, j) end)
+
+      if rem(j, 2) == 0, do: sum, else: -sum
+    end
+  end
+
+  # The chances that `hashes` bits picked at random are 0, 1, 2... different ones.
+  defp distinct(hashes) do
+    Enum.reduce(1..hashes, [1.0], fn _bit, chances ->
+      Enum.zip_with([chances ++ [0.0], [0.0 | chances], 0..length(chances)], fn [same, new, q] ->
+        same * q / @block_bits + new * (@block_bits - q + 1) / @block_bits
+      end)
+    end)
+  end
+
+  defp binomial(_n, 0), do: 1
+  defp binomial(n, k), do: div(binomial(n, k - 1) * (n - k + 1), k)
 
   defp power(_x, 0), do: 1.0
   defp power(x, n) when rem(n, 2) == 0, do: power(x * x, div(n, 2))
@@ -291,14 +348,16 @@ defmodule Probably.Bloom do
   # chances are taken from the likeliest number outward, each from the one before,
   # and divided by their total, which needs no e ** -load.
   defp error_rate(load, wrong) do
-    spread = 12 * :math.sqrt(load) + 12
+    spread = spread(load)
     likeliest = trunc(load)
-    last = min(ceil(load + spread), @most_items)
+    last = min(ceil(load + spread), tuple_size(wrong) - 1)
     first = max(trunc(load - spread), 0)
     {total, sum} = upward(likeliest, last, load, wrong, 1.0, 0.0, 0.0)
     {total, sum} = downward(likeliest - 1, first, load, wrong, likeliest / load, total, sum)
     sum / total
   end
+
+  defp spread(load), do: 12 * :math.sqrt(load) + 12
 
   defp upward(items, last, _load, _wrong, _chance, total, sum) when items > last,
     do: {total, sum}
