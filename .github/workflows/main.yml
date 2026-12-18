@@ -151,3 +151,69 @@ jobs:
         env:
           LYNX_CACHE: "0"
         run: mix test --only laws --warnings-as-errors
+
+  independent_checks:
+    name: Laws, checked by every kernel
+    # The cache below holds a program built for this image, so do not use ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    env:
+      MIX_ENV: test
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+      - name: Set up Elixir
+        uses: erlef/setup-beam@v1
+        with:
+          version-file: .tool-versions
+          version-type: strict
+      - name: Install Elan
+        run: |
+          curl -sSfL https://elan.lean-lang.org/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      # `lake check` runs the checkers in a bwrap sandbox, which needs user namespaces.
+      # Ubuntu 24.04 keeps them from unprivileged programs unless told otherwise.
+      - name: Install the sandbox
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          bwrap --ro-bind / / true
+      - name: Install dependencies
+        run: mix deps.get --check-locked
+      # Only restored: the laws job saves it
+      - name: Restore the Lean build of Lynx
+        uses: actions/cache/restore@v6
+        with:
+          path: deps/lynx/Lean/.lake
+          key: lynx-ubuntu-24.04-${{ hashFiles('lean-toolchain', 'mix.lock') }}
+          restore-keys: lynx-ubuntu-24.04-
+      - name: Compile dependencies
+        run: mix deps.compile
+      # Verifies the laws again, and writes what Lean elaborated for each group
+      - name: Export the proofs
+        env:
+          LYNX_EXPORT: ${{ runner.temp }}/export
+        run: mix test --only laws --warnings-as-errors
+      # Lean's kernel, leanchecker-paranoid, lean4lean, nanoda, con-leche and con-ron,
+      # in the sandbox. They also refuse any axiom but propext, Quot.sound and
+      # Classical.choice
+      - name: Check every export with every checker
+        run: |
+          export ELAN_TOOLCHAIN="$(cat lean-toolchain)"
+          exports=$(find "$RUNNER_TEMP/export" -name '*.ndjson' | sort)
+          if [ -z "$exports" ]; then
+            echo "No exports were written"
+            exit 1
+          fi
+          status=0
+          for export in $exports; do
+            echo "::group::${export#"$RUNNER_TEMP/export/"}"
+            lake --dir deps/lynx/Lean check --paranoid --from-export "$export" || status=1
+            echo "::endgroup::"
+          done
+          exit $status

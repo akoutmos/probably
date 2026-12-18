@@ -3,7 +3,8 @@
 Tests try some inputs. A proof covers all of them. The laws in `test/laws` are checked by
 [Lynx](https://github.com/josevalim/lynx), which translates the compiled code to
 [Lean](https://lean-lang.org) and verifies a proof about it. Lean's kernel accepts every proof, and
-so do the five other checkers that come with it. What is left to trust is the translation.
+so do the five other checkers that come with it. CI runs all six on every change. What is left to
+trust is the translation.
 
 This page lists what each law says, and what is only tested. The names in the tables are those of the
 laws.

@@ -30,6 +30,7 @@ Made by the owner:
 - An option that an Ecto type does not take gets a warning when the schema compiles, rather than an error. Ecto passes its own options too, so raising would mean following every option that a new Ecto adds. Decided on 2026-12-18.
 - Merging sketches of different sizes keeps raising `ArgumentError`. The README says to leave out rows of an old size when totalling them. Decided on 2026-12-18.
 - The fields that settings give, such as `precision`, `size` and `width`, are public and can be read. The other fields of a sketch are internal. Each `@typedoc` says which is which. Decided on 2026-12-18.
+- CI checks every law again with all six checkers that come with Lean, in a job of its own. Decided on 2026-12-18.
 - KLL sizes start at 64, not 8. Below that, the limit from `error/1` could be more than the total: 147% for 10,000 items at size 8. Decided on 2026-12-18.
 
 Made while building, and open to change:
@@ -234,7 +235,8 @@ are out of scope: their answers are exact, and only their running time is random
 - [ ] Settle the name. `probably` was free on Hex on 2026-12-16.
 - [x] Add CI: `.github/workflows/main.yml`, written on 2026-12-17. It runs the tests with PostgreSQL
       on Elixir 1.18, 1.19 and 1.20, the laws on the versions in `.tool-versions`, and checks
-      formatting and warnings, also without Ecto. Credo, Doctor and Dialyzer followed the same day.
+      formatting and warnings, also without Ecto. Credo, Doctor and Dialyzer followed the same day,
+      and on 2026-12-18 a job that checks every exported law with all six checkers.
 - [x] Prepare the Hex package: metadata, docs, `CHANGELOG.md` and `VERSION`, on 2026-12-17.
 - [ ] Publish 0.1.0: put a date in `CHANGELOG.md`, tag the commit `0.1.0` and run `mix hex.publish`.
 - [ ] Use it in an app for a while before calling it 1.0.0, which promises a stable API and format.
@@ -336,7 +338,8 @@ ELAN_TOOLCHAIN=$(cat ../../../lean-toolchain) lake check --paranoid --inadvisabl
   --from-export ../../../tmp/export/Probably.CountMinLawsTest/laws-CountMin.ndjson
 ```
 
-The sandbox it would use otherwise needs Linux.
+The sandbox it would use otherwise needs Linux. CI does this for every group, in the sandbox, in the
+job `independent_checks`.
 
 ### How the HLL proofs are layered
 
