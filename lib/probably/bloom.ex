@@ -50,6 +50,8 @@ defmodule Probably.Bloom do
 
   @typedoc """
   A filter of `blocks` times 896 bits, where every item sets `hashes` of them.
+  `blocks` and `hashes` can be read from it. The rest is internal and can change in
+  any release.
   """
   @type t :: %Bloom{blocks: pos_integer(), hashes: 1..32, tree: tuple()}
 

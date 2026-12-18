@@ -50,7 +50,10 @@ defmodule Probably.CountMin do
   @enforce_keys [:width, :depth, :tree]
   defstruct [:width, :depth, :tree]
 
-  @typedoc "A sketch of `depth` rows of `width` counters."
+  @typedoc """
+  A sketch of `depth` rows of `width` counters. `width` and `depth` can be read from it.
+  The rest is internal and can change in any release.
+  """
   @type t :: %CountMin{width: pos_integer(), depth: 1..32, tree: tuple()}
 
   # Rows are whole blocks, so a width is a multiple of this.

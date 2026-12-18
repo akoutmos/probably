@@ -61,7 +61,10 @@ defmodule Probably.Reservoir do
   # Entries are items with the number they drew, from the highest number to the
   # lowest. The first is the one to beat once there are `size` of them, so most
   # items of a long stream take no more than a comparison.
-  @typedoc "A sample of at most `size` items, and how many were added."
+  @typedoc """
+  A sample of at most `size` items, and how many were added. `size` can be read from it.
+  The rest is internal and can change in any release.
+  """
   @type t :: %Reservoir{
           size: pos_integer(),
           total: non_neg_integer(),

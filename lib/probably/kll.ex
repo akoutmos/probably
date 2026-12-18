@@ -72,7 +72,10 @@ defmodule Probably.KLL do
 
   # Estimates are too high by at most `over`, and too low by at most `under`. The
   # `room` is how many items can be added before a level must be compacted, plus one.
-  @typedoc "A sketch of `size`, which keeps a few times as many items."
+  @typedoc """
+  A sketch of `size`, which keeps a few times as many items. `size` can be read from it.
+  The rest is internal and can change in any release.
+  """
   @type t :: %KLL{
           size: pos_integer(),
           total: non_neg_integer(),

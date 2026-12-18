@@ -51,7 +51,10 @@ defmodule Probably.BinaryFuse do
 
   # The table has `segments + 2` segments of `2 ** segment_bits` cells. The hashes in
   # `rest` are of items that the table misses.
-  @typedoc "A filter with fingerprints of 8 or 16 bits."
+  @typedoc """
+  A filter with fingerprints of 8 or 16 bits. `bits` can be read from it.
+  The rest is internal and can change in any release.
+  """
   @type t :: %BinaryFuse{
           bits: 8 | 16,
           seed: non_neg_integer(),

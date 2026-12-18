@@ -57,7 +57,10 @@ defmodule Probably.IBLT do
 
   # There are four rows of `width` cells, and an item has one cell in each. Cells
   # without anything in them are left out, so equal tables are equal terms.
-  @typedoc "A table of four rows of `width` cells."
+  @typedoc """
+  A table of four rows of `width` cells. `width` can be read from it.
+  The rest is internal and can change in any release.
+  """
   @type t :: %IBLT{
           width: pos_integer(),
           cells: %{non_neg_integer() => {integer(), integer(), integer()}}

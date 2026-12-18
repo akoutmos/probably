@@ -57,7 +57,10 @@ defmodule Probably.MinHash do
   @enforce_keys [:slots, :tree]
   defstruct [:slots, :tree]
 
-  @typedoc "A sketch with a number of slots, a multiple of 16."
+  @typedoc """
+  A sketch with a number of slots, a multiple of 16. `slots` can be read from it.
+  The rest is internal and can change in any release.
+  """
   @type t :: %MinHash{slots: pos_integer(), tree: tuple()}
 
   # Slots come in whole blocks, so their number is a multiple of this.

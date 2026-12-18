@@ -60,7 +60,10 @@ defmodule Probably.MisraGries do
   @typedoc "An integer of at most 64 bits, or a binary of at most 65,535 bytes."
   @type item :: integer() | binary()
 
-  @typedoc "A sketch that keeps up to twice `size` items, with their counts."
+  @typedoc """
+  A sketch that keeps up to twice `size` items, with their counts. `size` can be read from it.
+  The rest is internal and can change in any release.
+  """
   @type t :: %MisraGries{
           size: pos_integer(),
           counts: %{item() => pos_integer()},

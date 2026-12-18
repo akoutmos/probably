@@ -29,6 +29,7 @@ Made by the owner:
 - Sizes take no logarithms or powers, which can differ in the last bit between machines, so that a Bloom filter made on one machine merges with one made on another. The binary fuse size table is written out for the same reason. Not Decimal, which has no logarithms and would be the first dependency. Decided on 2026-12-18.
 - An option that an Ecto type does not take gets a warning when the schema compiles, rather than an error. Ecto passes its own options too, so raising would mean following every option that a new Ecto adds. Decided on 2026-12-18.
 - Merging sketches of different sizes keeps raising `ArgumentError`. The README says to leave out rows of an old size when totalling them. Decided on 2026-12-18.
+- The fields that settings give, such as `precision`, `size` and `width`, are public and can be read. The other fields of a sketch are internal. Each `@typedoc` says which is which. Decided on 2026-12-18.
 - KLL sizes start at 64, not 8. Below that, the limit from `error/1` could be more than the total: 147% for 10,000 items at size 8. Decided on 2026-12-18.
 
 Made while building, and open to change:
