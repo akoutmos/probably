@@ -45,6 +45,7 @@ Made while building, and open to change:
 | Keep floats out of anything a law must cover | Lynx has no `:math.log`, and models `:math.pow` only in special cases. It does model `sqrt`, `floor` and `ceil` |
 | HLL uses Ertl's improved estimator | No bias tables, no `log`, no switch between small and large counts |
 | HLL registers are one byte each, in a binary | Constant-time reads, cheap merges and simple proofs. Costs 16 KB at precision 14 instead of 12 KB |
+| HLL merges 16 registers at a time | Seven times as fast as one by one at precisions 12 and 14, on OTP 27 to 29: 18 µs instead of 135. 32 at a time would save another quarter, but leaves half a step over at precision 4. Done on 2026-12-18 |
 | `Ecto.ParameterizedType` rather than `Ecto.Type` | Precision differs per field |
 | Every sketch has an Ecto type of its own, such as `Probably.HLL.Ecto`. Decided by the owner on 2026-12-17 | With one type and a `:sketch` option, the other options depended on that one, and those of the wrong sketch were ignored |
 | PostgreSQL is the only supported database | It is the only one the tests run on |
@@ -123,6 +124,8 @@ Made while building, and open to change:
   error that was too low, and 2 in how the binary fuse filter picks seeds, which tests now catch too.
   Of the other 3, the tests caught two in options, and one, numbers from too small a range in
   reservoirs, after adding a test.
+  Of 12 planted in the HLL merge when it started to take 16 registers at a time, the laws rejected all,
+  and so did a test that was new.
 - The fast tests and the database tests pass on Elixir 1.18.4, 1.19.4 and 1.20.5, also from a clean copy
   after the last four structures.
 - Bloom filters have the error rate they were made for, from 10% down to 0.0001%. The sizes from `new/2`
@@ -167,7 +170,7 @@ Made while building, and open to change:
   compress a half-full filter. It stores one that is 1% full in an eighth of the space.
 - Timings of HLL with the default precision of 14, on the same machine: 380 ns per item to add the
   first 1,000, 160 ns for 100,000 and 70 ns for a million, as registers are raised less and less
-  often. 0.3 ms to estimate, 0.2 ms to merge, 7 µs to encode, 23 µs to decode.
+  often. 0.3 ms to estimate, 20 µs to merge, 7 µs to encode, 23 µs to decode.
 - The typical error of HLL was 2.2 to 3.2% at precision 10, 1.2 to 1.6% at 12 and 0.5 to 0.8% at 14,
   for 100 to 100,000 items. That is within the 3.3%, 1.6% and 0.8% that theory promises.
 - A precision-14 sketch is 16,396 bytes. PostgreSQL compressed it to 0.5 KB for 100 items and
@@ -395,7 +398,11 @@ job `independent_checks`.
 - **`raise ArgumentError` pulls in much of the standard library.** Use
   `cutoff &ArgumentError.exception/1` when the laws never reach it.
 - **Loops that count down need** `termination_suffix &Mod.fun/n, ~LEAN"partial_fixpoint"`. Loops
-  over binaries and lists did not.
+  over binaries and lists did not, but for the HLL merge, which matches 32 bytes at once. Lean ran
+  out of time looking for what gets smaller.
+- **Use `simp (implicitDefEqProofs := false)` where the kernel is slow** and the tactics are not. `simp`
+  leaves out steps that hold by definition, and the kernel then has to find them. For the HLL merge,
+  writing them out took checking from 6 seconds to 0.2.
 - **Chained function clauses blow up when expanded.** The `clauses` tactic in `CodecLemmas.lean`
   steps through them one at a time.
 - **Use `:binary.at/2` and `binary_part/3` with variable offsets.** Elixir 1.20 warns about a

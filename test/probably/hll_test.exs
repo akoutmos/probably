@@ -204,6 +204,21 @@ defmodule Probably.HLLTest do
     refute HLL.valid?(Map.from_struct(sketch))
   end
 
+  # Merging is proven, but only for what Elixir 1.20 compiles.
+  test "merging keeps the higher of two registers, for every precision" do
+    :rand.seed(:exsss, {1, 2, 3})
+
+    for precision <- 4..16 do
+      ranks = fn -> for _ <- 1..(2 ** precision), do: :rand.uniform(60 - precision) - 1 end
+      sketch = &%HLL{precision: precision, registers: :binary.list_to_bin(&1)}
+      {left, right} = {ranks.(), ranks.()}
+
+      merged = HLL.merge(sketch.(left), sketch.(right))
+      assert merged == sketch.(Enum.zip_with(left, right, &max/2))
+      assert HLL.valid?(merged)
+    end
+  end
+
   test "merging different precisions raises" do
     assert_raise ArgumentError, ~r/different precisions/, fn ->
       HLL.merge(HLL.new(4), HLL.new(5))
