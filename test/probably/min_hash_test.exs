@@ -108,6 +108,27 @@ defmodule Probably.MinHashTest do
 
     assert MinHash.new(17) == MinHash.new(32)
     assert MinHash.new(65_536).slots == 65_536
+
+    for hash <- [-1, 2 ** 58, 1.0] do
+      assert_raise FunctionClauseError, fn ->
+        MinHash.add_hash(MinHash.new(16), Enum.at([hash], 0))
+      end
+    end
+  end
+
+  # Where an item is in the encoded sketch, also when the tree has several levels: the
+  # hash modulo the number of slots picks the slot, and the rest of it plus one is the
+  # value there.
+  test "items are in their slot, whatever the depth of the tree" do
+    for blocks <- [33, 1_025, 4_096], hash <- [0, 123_456_789_012_345, 2 ** 58 - 1] do
+      slots = 16 * blocks
+
+      expected =
+        for slot <- 0..(slots - 1),
+            do: if(slot == rem(hash, slots), do: div(hash, slots) + 1, else: 0)
+
+      assert slots(MinHash.add_hash(MinHash.new(slots), hash)) == expected
+    end
   end
 
   test "comparing or merging different sizes raises" do
@@ -128,6 +149,11 @@ defmodule Probably.MinHashTest do
 
     for slots <- [0, 16, 31, 33, 48, 32.0], do: refute(MinHash.valid?(%{sketch | slots: slots}))
     refute MinHash.valid?(nil)
+
+    # One block more than the most slots there can be, in a tree that is right for it.
+    tree = Probably.Blocks.new(4_097)
+    assert Probably.Blocks.valid?(tree, 4_097)
+    refute MinHash.valid?(%MinHash{slots: 65_552, tree: tree})
   end
 
   test "inspect stays short" do
@@ -160,8 +186,17 @@ defmodule Probably.MinHashTest do
     assert Codec.decode(binary_part(encoded, 0, 12 + 112)) == {:error, :corrupt}
     assert Codec.decode(binary_part(encoded, 0, 12)) == {:error, :corrupt}
 
-    words = :binary.copy(<<0>>, 112 * 4_097)
-    sum = :erlang.phash2({{4, 0}, words}, 4_294_967_296)
-    assert Codec.decode(<<"PRBL", 1, 4, 1, 0, sum::32, words::binary>>) == {:error, :corrupt}
+    # With a checksum that fits, so that it is the content that must be refused.
+    decode = fn words ->
+      sum = :erlang.phash2({{4, 0}, words}, 4_294_967_296)
+      Codec.decode(<<"PRBL", 1, 4, 1, 0, sum::32, words::binary>>)
+    end
+
+    block = :binary.copy(<<0>>, 112)
+    assert decode.(block) == {:ok, MinHash.new(16)}
+
+    for words <- ["", binary_part(block, 0, 111), block <> <<0>>, :binary.copy(block, 4_097)] do
+      assert decode.(words) == {:error, :corrupt}
+    end
   end
 end

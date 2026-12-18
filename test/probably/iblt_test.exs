@@ -141,6 +141,33 @@ defmodule Probably.IBLTTest do
     assert IBLT.entries(table) == {:error, :too_many}
   end
 
+  # The cells that an item has in a table of width 17, worked out as `IBLT` picks them,
+  # the way `Probably.CountMin` does, and fills them.
+  defp cells_of(item) do
+    hash = Probably.Hash.hash(item)
+    mask = 2 ** 29 - 1
+    step = Bitwise.bsr(hash, 29)
+    next = fn _, seed -> Bitwise.band(seed * 331_804_573 + step, mask) end
+    seeds = Enum.scan(1..3, Bitwise.band(hash, mask), next)
+    seeds = [Bitwise.band(hash, mask) | seeds]
+    cell = {1, Bitwise.band(hash, 2 ** 32 - 1), :binary.decode_unsigned(<<1, item::binary>>)}
+
+    Map.new(Enum.with_index(seeds), fn {seed, row} ->
+      {17 * row + Bitwise.bsr(seed * 17, 29), cell}
+    end)
+  end
+
+  # A table that someone else sent need not be made from items.
+  test "nothing comes out that could not have been added" do
+    longest = String.duplicate("x", 255)
+    assert %IBLT{IBLT.new(1) | cells: cells_of(longest)} == from(1, [longest])
+
+    too_long = String.duplicate("x", 256)
+    table = %IBLT{IBLT.new(1) | cells: cells_of(too_long)}
+    assert IBLT.valid?(table)
+    assert IBLT.entries(table) == {:error, :too_many}
+  end
+
   test "arguments are checked" do
     for differences <- [0, -1, 1_000_001, 1.0] do
       assert_raise FunctionClauseError, fn -> IBLT.new(Enum.at([differences], 0)) end

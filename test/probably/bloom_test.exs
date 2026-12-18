@@ -72,11 +72,65 @@ defmodule Probably.BloomTest do
 
   test "sizes are checked" do
     assert_raise FunctionClauseError, fn -> Bloom.new(0) end
-    assert_raise FunctionClauseError, fn -> Bloom.new(10, 0.0) end
-    assert_raise FunctionClauseError, fn -> Bloom.new(10, 0.9) end
+
+    # Error rates from 0.000001 to 0.5, as documented.
+    for rate <- [0.0, 0.99e-6, 0.5000001, 0.9, nil] do
+      assert_raise FunctionClauseError, fn -> Bloom.new(10, Enum.at([rate], 0)) end
+    end
+
+    assert %Bloom{} = Bloom.new(10, 1.0e-6)
+    assert %Bloom{} = Bloom.new(10, 0.5)
     assert_raise FunctionClauseError, fn -> Bloom.sized(0, 1) end
     assert_raise FunctionClauseError, fn -> Bloom.sized(1, 33) end
     assert_raise ArgumentError, ~r/is too large/, fn -> Bloom.new(10 ** 12) end
+
+    for hash <- [-1, 2 ** 58, 1.0], function <- [&Bloom.add_hash/2, &Bloom.member_hash?/2] do
+      assert_raise FunctionClauseError, fn -> function.(Bloom.sized(1, 3), Enum.at([hash], 0)) end
+    end
+  end
+
+  test "a filter can be as large as the tree allows, and no larger" do
+    too_large? = fn items ->
+      try do
+        Bloom.new(items)
+        false
+      rescue
+        ArgumentError -> true
+      end
+    end
+
+    # The most items there is room for, found by halving.
+    {most, _} =
+      Enum.reduce_while(1..64, {1, 10 ** 12}, fn
+        _, {low, high} when high - low <= 1 ->
+          {:halt, {low, high}}
+
+        _, {low, high} ->
+          middle = div(low + high, 2)
+          {:cont, if(too_large?.(middle), do: {low, middle}, else: {middle, high})}
+      end)
+
+    assert Bloom.new(most).blocks == 2 ** 25
+
+    message = "a Bloom filter for #{most + 1} items at an error rate of 0.01 is too large"
+    assert_raise ArgumentError, message, fn -> Bloom.new(most + 1) end
+  end
+
+  # Where an item's bits are in the encoded filter, also when the tree has several
+  # levels: in its block, which is the hash modulo the number of blocks, and as they
+  # would be in a filter of one block.
+  test "items are in their block, whatever the depth of the tree" do
+    for blocks <- [33, 1_057, 32_769], hash <- [0, 123_456_789_012_345, 2 ** 58 - 1] do
+      <<_header::binary-size(12), block::binary>> =
+        Codec.encode(Bloom.add_hash(Bloom.sized(1, 5), hash))
+
+      <<_header::binary-size(12), words::binary>> =
+        Codec.encode(Bloom.add_hash(Bloom.sized(blocks, 5), hash))
+
+      at = rem(hash, blocks)
+      zeros = &:binary.copy(<<0>>, 112 * &1)
+      assert words == zeros.(at) <> block <> zeros.(blocks - at - 1)
+    end
   end
 
   test "merging different sizes raises" do
@@ -145,11 +199,11 @@ defmodule Probably.BloomTest do
                "00000000000000000000000000000080000000000000"
   end
 
-  test "any single corrupted byte is noticed" do
+  test "any single flipped bit is noticed" do
     encoded = Codec.encode(Bloom.add_all(Bloom.sized(2, 5), Enum.to_list(1..100)))
 
-    for i <- 0..(byte_size(encoded) - 1) do
-      corrupted = Bitwise.bxor(:binary.at(encoded, i), 1)
+    for i <- 0..(byte_size(encoded) - 1), bit <- 0..7 do
+      corrupted = Bitwise.bxor(:binary.at(encoded, i), Bitwise.bsl(1, bit))
       rest = binary_part(encoded, i + 1, byte_size(encoded) - i - 1)
       assert {:error, _} = Codec.decode(binary_part(encoded, 0, i) <> <<corrupted>> <> rest)
     end
@@ -160,5 +214,30 @@ defmodule Probably.BloomTest do
     assert Codec.decode(encoded <> <<0>>) == {:error, :corrupt}
     assert Codec.decode(binary_part(encoded, 0, 12 + 2 * 112)) == {:error, :corrupt}
     assert Codec.decode(binary_part(encoded, 0, 12)) == {:error, :corrupt}
+  end
+
+  # With a checksum that fits, so that it is the content that must be refused, and
+  # decoding must not raise.
+  test "content that is not a valid filter is refused" do
+    decode = fn hashes, words ->
+      sum = :erlang.phash2({{2, hashes}, words}, 4_294_967_296)
+      Codec.decode(<<"PRBL", 1, 2, 1, hashes, sum::32, words::binary>>)
+    end
+
+    block = :binary.copy(<<0>>, 112)
+    assert decode.(3, block) == {:ok, Bloom.sized(1, 3)}
+    assert decode.(32, block <> block) == {:ok, Bloom.sized(2, 32)}
+
+    for {hashes, words} <- [
+          # a number of bits per item there is not
+          {0, block},
+          {33, block},
+          # no blocks, and blocks that are not whole
+          {3, ""},
+          {3, binary_part(block, 0, 111)},
+          {3, block <> <<0>>}
+        ] do
+      assert decode.(hashes, words) == {:error, :corrupt}
+    end
   end
 end

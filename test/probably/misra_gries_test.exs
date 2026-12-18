@@ -79,6 +79,10 @@ defmodule Probably.MisraGriesTest do
     assert MisraGries.top(sketch, 2) == [{"c", 2}, {1, 1}]
     assert MisraGries.top(sketch, 0) == []
     assert MisraGries.top(MisraGries.new()) == []
+
+    # Ten by default.
+    many = MisraGries.add_all(MisraGries.new(), Enum.to_list(1..12) ++ [12, 11])
+    assert MisraGries.top(many) == [{11, 2}, {12, 2} | Enum.map(1..8, &{&1, 1})]
   end
 
   test "amounts are counted, and zero changes nothing" do
@@ -179,6 +183,22 @@ defmodule Probably.MisraGriesTest do
              "5052424C01050000D8BDCB31000200000000000000090000000000000001007FFFFF" <>
                "FFFFFFFFFF0000000000000001010001610000000000000001010001620000000000" <>
                "000002"
+  end
+
+  # As `Probably.Codec` documents them, also for more items than small maps keep in order.
+  test "items are stored in order, with their counts" do
+    items = Enum.map(1..40, &"item-#{&1}") ++ Enum.to_list(-20..20) ++ ["item-7", 3]
+    sketch = MisraGries.add_all(MisraGries.new(50), items)
+    assert map_size(sketch.counts) == 81
+
+    entries =
+      for {item, count} <- Enum.sort(Enum.frequencies(items)), into: "" do
+        if is_integer(item),
+          do: <<0, item + 2 ** 63::64, count::64>>,
+          else: <<1, byte_size(item)::16, item::binary, count::64>>
+      end
+
+    assert <<_::binary-size(12), 50::16, 83::64, 0::64, ^entries::binary>> = Codec.encode(sketch)
   end
 
   test "equal sketches have equal bytes" do

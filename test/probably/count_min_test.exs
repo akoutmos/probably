@@ -94,9 +94,27 @@ defmodule Probably.CountMinTest do
   end
 
   test "sizes are checked" do
-    assert_raise FunctionClauseError, fn -> CountMin.new(0.0) end
-    assert_raise FunctionClauseError, fn -> CountMin.new(0.6) end
-    assert_raise FunctionClauseError, fn -> CountMin.new(0.01, 1) end
+    # Errors from 0.000001 to 0.5, and confidences from 0.5 to 0.999999, as documented.
+    for error <- [0.0, 0.99e-6, 0.5000001, 0.6, nil] do
+      assert_raise FunctionClauseError, fn -> CountMin.new(Enum.at([error], 0)) end
+    end
+
+    for confidence <- [0.49, 0.9999991, 1, nil] do
+      assert_raise FunctionClauseError, fn -> CountMin.new(0.01, Enum.at([confidence], 0)) end
+    end
+
+    assert %CountMin{} = CountMin.new(0.5, 0.5)
+    assert %CountMin{} = CountMin.new(0.01, 0.999999)
+
+    for hash <- [-1, 2 ** 58, 1.0] do
+      sketch = CountMin.sized(16, 2)
+      assert_raise FunctionClauseError, fn -> CountMin.add_hash(sketch, Enum.at([hash], 0)) end
+
+      assert_raise FunctionClauseError, fn ->
+        CountMin.estimate_hash(sketch, Enum.at([hash], 0))
+      end
+    end
+
     assert_raise FunctionClauseError, fn -> CountMin.sized(0, 1) end
     assert_raise FunctionClauseError, fn -> CountMin.sized(16, 0) end
     assert_raise FunctionClauseError, fn -> CountMin.sized(16, 33) end
@@ -162,11 +180,11 @@ defmodule Probably.CountMinTest do
                "0000000000000000000000000000000000000000000000000000000000000002"
   end
 
-  test "any single corrupted byte is noticed" do
+  test "any single flipped bit is noticed" do
     encoded = Codec.encode(CountMin.add_all(CountMin.sized(16, 3), Enum.to_list(1..100)))
 
-    for i <- 0..(byte_size(encoded) - 1) do
-      corrupted = Bitwise.bxor(:binary.at(encoded, i), 1)
+    for i <- 0..(byte_size(encoded) - 1), bit <- 0..7 do
+      corrupted = Bitwise.bxor(:binary.at(encoded, i), Bitwise.bsl(1, bit))
       rest = binary_part(encoded, i + 1, byte_size(encoded) - i - 1)
       assert {:error, _} = Codec.decode(binary_part(encoded, 0, i) <> <<corrupted>> <> rest)
     end
@@ -177,5 +195,31 @@ defmodule Probably.CountMinTest do
     assert Codec.decode(encoded <> <<0>>) == {:error, :corrupt}
     assert Codec.decode(binary_part(encoded, 0, 12 + 2 * 112)) == {:error, :corrupt}
     assert Codec.decode(binary_part(encoded, 0, 12)) == {:error, :corrupt}
+  end
+
+  # With a checksum that fits, so that it is the content that must be refused, and
+  # decoding must not raise.
+  test "content that is not a valid sketch is refused" do
+    decode = fn depth, words ->
+      sum = :erlang.phash2({{3, depth}, words}, 4_294_967_296)
+      Codec.decode(<<"PRBL", 1, 3, 1, depth, sum::32, words::binary>>)
+    end
+
+    block = :binary.copy(<<0>>, 112)
+    assert decode.(1, block) == {:ok, CountMin.sized(16, 1)}
+    assert decode.(2, block <> block <> block <> block) == {:ok, CountMin.sized(32, 2)}
+
+    for {depth, words} <- [
+          # depths there are not
+          {0, block},
+          {33, :binary.copy(block, 33)},
+          # no blocks, blocks that are not whole, and rows that are not
+          {1, ""},
+          {1, block <> <<0>>},
+          {2, block},
+          {2, block <> block <> block}
+        ] do
+      assert decode.(depth, words) == {:error, :corrupt}
+    end
   end
 end

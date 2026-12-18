@@ -87,6 +87,8 @@ defmodule Probably.BinaryFuseTest do
     filter = BinaryFuse.new(1..100)
     assert BinaryFuse.valid?(filter)
     assert BinaryFuse.valid?(%{filter | rest: [0, 5, (1 <<< 58) - 1]})
+    # The last of the 32 seeds that are tried.
+    assert BinaryFuse.valid?(%{filter | seed: 31})
 
     for change <- [
           %{bits: 16},
@@ -166,6 +168,8 @@ defmodule Probably.BinaryFuseTest do
     <<_::binary-size(12), content::binary>> = Codec.encode(filter)
     <<bits, seed, segment_bits, segments::32, table::binary>> = content
     assert Codec.decode(encoded(content)) == {:ok, filter}
+    last_seed = <<bits, 31, segment_bits, segments::32, table::binary>>
+    assert Codec.decode(encoded(last_seed)) == {:ok, %{filter | seed: 31}}
 
     for wrong <- [
           <<>>,

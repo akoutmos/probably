@@ -14,7 +14,8 @@ defmodule Probably.EctoTest do
     KLL,
     MinHash,
     MisraGries,
-    Reservoir
+    Reservoir,
+    TestRepo
   }
 
   defp cast(field, value),
@@ -31,30 +32,64 @@ defmodule Probably.EctoTest do
   describe "options" do
     test "are checked when the schema compiles" do
       for {message, type, opts} <- [
+            {~r/:precision in 4..16/, HLL.Ecto, precision: 3},
+            {~r/:precision in 4..16/, HLL.Ecto, precision: 17},
             {~r/:precision in 4..16/, HLL.Ecto, precision: 30},
             {~r/:items to be the number of items/, Bloom.Ecto, []},
             {~r/:items to be the number of items/, Bloom.Ecto, items: 0},
+            {~r/:error_rate between/, Bloom.Ecto, items: 10, error_rate: 0.99e-6},
+            {~r/:error_rate between/, Bloom.Ecto, items: 10, error_rate: 0.5000001},
             {~r/:error_rate between/, Bloom.Ecto, items: 10, error_rate: 1},
             {~r/:error_rate between/, Bloom.Ecto, items: 10, error_rate: "0.1"},
-            {~r/:error between/, CountMin.Ecto, error: 1},
+            {~r/:error between/, CountMin.Ecto, error: 0.99e-6},
+            {~r/:error between/, CountMin.Ecto, error: 0.5000001},
             {~r/:error between/, CountMin.Ecto, error: nil},
-            {~r/:confidence between/, CountMin.Ecto, confidence: 1},
+            {~r/:confidence between/, CountMin.Ecto, confidence: 0.49},
+            {~r/:confidence between/, CountMin.Ecto, confidence: 0.9999991},
+            {~r/:confidence between/, CountMin.Ecto, confidence: "0.9"},
             {~r/:slots in 1..65_536/, MinHash.Ecto, slots: 0},
             {~r/:slots in 1..65_536/, MinHash.Ecto, slots: 65_537},
             {~r/:slots in 1..65_536/, MinHash.Ecto, slots: nil},
             {~r/:size in 1..65_535/, MisraGries.Ecto, size: 0},
+            {~r/:size in 1..65_535/, MisraGries.Ecto, size: 65_536},
             {~r/:size in 1..65_535/, MisraGries.Ecto, size: "100"},
             {~r/:size in 1..10_000/, Reservoir.Ecto, size: 0},
             {~r/:size in 1..10_000/, Reservoir.Ecto, size: 10_001},
             {~r/:size in 8..65_535/, KLL.Ecto, size: 7},
+            {~r/:size in 8..65_535/, KLL.Ecto, size: 65_536},
             {~r/:size in 8..65_535/, KLL.Ecto, size: 200.0},
             {~r/:differences in 1..1_000_000/, IBLT.Ecto, differences: 0},
+            {~r/:differences in 1..1_000_000/, IBLT.Ecto, differences: 1_000_001},
             {~r/:differences in 1..1_000_000/, IBLT.Ecto, differences: nil},
             {~r/:bits to be 8 or 16/, BinaryFuse.Ecto, bits: 32},
             {~r/:bits to be 8 or 16/, BinaryFuse.Ecto, bits: 8.0},
             {~r/is too large/, Bloom.Ecto, items: 10 ** 12}
           ] do
         assert_raise ArgumentError, message, fn -> type.init(opts) end
+      end
+    end
+
+    test "take the ends of their ranges" do
+      for {type, opts, key, value} <- [
+            {HLL.Ecto, [precision: 4], :precision, 4},
+            {HLL.Ecto, [precision: 16], :precision, 16},
+            {Bloom.Ecto, [items: 1, error_rate: 1.0e-6], :error_rate, 1.0e-6},
+            {Bloom.Ecto, [items: 1, error_rate: 0.5], :error_rate, 0.5},
+            {CountMin.Ecto, [error: 1.0e-6, confidence: 0.5], :error, 1.0e-6},
+            {CountMin.Ecto, [error: 0.5, confidence: 0.999999], :confidence, 0.999999},
+            {MinHash.Ecto, [slots: 1], :slots, 16},
+            {MinHash.Ecto, [slots: 65_536], :slots, 65_536},
+            {MisraGries.Ecto, [size: 1], :size, 1},
+            {MisraGries.Ecto, [size: 65_535], :size, 65_535},
+            {Reservoir.Ecto, [size: 1], :size, 1},
+            {Reservoir.Ecto, [size: 10_000], :size, 10_000},
+            {KLL.Ecto, [size: 8], :size, 8},
+            {KLL.Ecto, [size: 65_535], :size, 65_535},
+            {IBLT.Ecto, [differences: 1], :differences, 1},
+            {IBLT.Ecto, [differences: 1_000_000], :differences, 1_000_000},
+            {BinaryFuse.Ecto, [bits: 16], :bits, 16}
+          ] do
+        assert Map.fetch!(type.init(opts), key) == value
       end
     end
 
@@ -271,6 +306,83 @@ defmodule Probably.EctoTest do
       assert type.load(column, nil, params) == {:ok, sketch}
     end
   end
+
+  # Each field with a sketch of the size it asks for, and one of another size.
+  @columns [
+    visitors: {HLL.new(12), HLL.new(14)},
+    seen_events: {Bloom.new(10_000), Bloom.new(10)},
+    page_views: {CountMin.new(0.005), CountMin.new(0.1)},
+    buyers: {MinHash.new(256), MinHash.new(64)},
+    top_pages: {MisraGries.new(10_000), MisraGries.new(9)},
+    sampled_visits: {Reservoir.new(10_000), Reservoir.new(9)},
+    response_times: {KLL.new(20_000), KLL.new(9)},
+    customer_ids: {IBLT.new(20), IBLT.new(2)}
+  ]
+
+  test "nil stays nil" do
+    for field <- [:blocked_addresses | Keyword.keys(@columns)] do
+      {:parameterized, {type, params}} = DailyStats.__schema__(:type, field)
+      assert type.cast(nil, params) == {:ok, nil}
+      assert type.load(nil, nil, params) == {:ok, nil}
+      assert type.dump(nil, nil, params) == {:ok, nil}
+    end
+  end
+
+  # What `Probably.Ecto.merge/5` does with what the column holds, without a database.
+  test "a column merges only sketches of the size it has, and starts with the right one" do
+    for {field, {empty, other_empty}} <- @columns do
+      module = empty.__struct__
+      type = Module.concat(module, Ecto)
+      assert {:parameterized, {^type, params}} = DailyStats.__schema__(:type, field)
+      [stored, sketch] = [Enum.into(1..10, empty), Enum.into(11..20, empty)]
+      [other, more] = [Enum.into(1..10, other_empty), Enum.into(11..20, other_empty)]
+
+      assert type.merge(nil, sketch, params) == {:ok, sketch}
+      assert {:error, [{:message, "must " <> _} | _]} = type.merge(nil, other, params)
+      assert type.merge(stored, sketch, params) == {:ok, module.merge(stored, sketch)}
+      assert type.merge(stored, other, params) == :error
+      # A row from before a change of options keeps its size.
+      assert type.merge(other, more, params) == {:ok, module.merge(other, more)}
+      assert type.merge(other, sketch, params) == :error
+    end
+  end
+
+  # These are checked before the database is used.
+  describe "merge/5 needs" do
+    test "a sketch" do
+      for other <- [nil, "text", %{}, ~D[2026-12-16]] do
+        assert_raise ArgumentError, "expected a sketch, got: #{inspect(other)}", fn ->
+          Probably.Ecto.merge(TestRepo, %DailyStats{id: 1}, :visitors, other)
+        end
+      end
+    end
+
+    test "a field for that sketch" do
+      for {field, {empty, _}} <- @columns,
+          {other, sketch} <- [{field, wrong_kind(empty)}, {:day, empty}, {:nope, empty}] do
+        type = inspect(sketch.__struct__) <> ".Ecto"
+
+        assert_raise ArgumentError,
+                     "expected #{inspect(other)} in Probably.DailyStats to be a field of type #{type}",
+                     fn -> Probably.Ecto.merge(TestRepo, %DailyStats{id: 1}, other, sketch) end
+      end
+    end
+
+    test "values for the key of the row" do
+      for {field, {empty, _}} <- @columns do
+        assert_raise ArgumentError, "expected Probably.DailyStats to have a value for :day", fn ->
+          Probably.Ecto.merge(TestRepo, %DailyStats{}, field, empty, conflict_target: :day)
+        end
+
+        assert_raise ArgumentError, "expected Probably.DailyStats to have a value for :id", fn ->
+          Probably.Ecto.merge(TestRepo, %DailyStats{day: ~D[2026-12-16]}, field, empty)
+        end
+      end
+    end
+  end
+
+  defp wrong_kind(%HLL{}), do: Bloom.new(10_000)
+  defp wrong_kind(_sketch), do: HLL.new(12)
 end
 
 # A binary fuse filter is replaced, never merged, so the tests below are not for it.
@@ -334,7 +446,7 @@ defmodule Probably.EctoStorageTest do
     ]
 
   alias Ecto.Changeset
-  alias Probably.{Bloom, DailyStats, HLL, KLL, Reservoir, TestRepo}
+  alias Probably.{DailyStats, KLL, Reservoir, TestRepo}
 
   @moduletag :postgres
   @day ~D[2026-12-16]
@@ -438,33 +550,6 @@ defmodule Probably.EctoStorageTest do
     row = insert.(other)
     assert {:ok, _} = merge.(row, fill(other, 1..5))
     assert stored.(row) === fill(other, 1..5)
-  end
-
-  test "merge needs a value for the conflict target", %{field: field, empty: empty} do
-    assert_raise ArgumentError, ~r/value for :day/, fn ->
-      Probably.Ecto.merge(TestRepo, %DailyStats{}, field, empty, conflict_target: :day)
-    end
-  end
-
-  test "merge needs a sketch", %{field: field, insert: insert} do
-    row = insert.(nil)
-
-    for other <- [nil, "text", %{}, ~D[2026-12-16]] do
-      assert_raise ArgumentError, ~r/expected a sketch, got: /, fn ->
-        Probably.Ecto.merge(TestRepo, row, field, other)
-      end
-    end
-  end
-
-  test "merge needs a field for that sketch", %{field: field, empty: empty, insert: insert} do
-    row = insert.(nil)
-    wrong = if field == :visitors, do: Bloom.new(10_000), else: HLL.new(12)
-
-    for {field, sketch} <- [{field, wrong}, {:day, empty}, {:nope, empty}] do
-      assert_raise ArgumentError, ~r/to be a field of type Probably\.\w+\.Ecto/, fn ->
-        Probably.Ecto.merge(TestRepo, row, field, sketch)
-      end
-    end
   end
 
   test "concurrent merges into one row lose nothing", context do
