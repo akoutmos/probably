@@ -180,7 +180,6 @@ Made while building, and open to change:
 - [ ] No published docs.
 - [ ] An atom inside another term, such as `{:event, :login}`, is still hashed from 28 bits that are not
       very random: 30 of 20,000 short English words shared a hash. It is documented in `Probably.Hash`.
-- [ ] CI has not run on GitHub yet. Its steps were run one by one on macOS.
 - [ ] Making a binary fuse filter takes 1 KB of memory for each item, as it works on maps. For tens of
       millions of items, `:atomics` or tuples would need far less.
 - [ ] Merging a Count-Min, Misra-Gries or KLL sketch, or an IBLT, into a column twice counts it twice. `merge/5` cannot tell, so the
@@ -239,7 +238,8 @@ are out of scope: their answers are exact, and only their running time is random
 - [x] Add CI: `.github/workflows/main.yml`, written on 2026-12-17. It runs the tests with PostgreSQL
       on Elixir 1.18, 1.19 and 1.20, the laws on the versions in `.tool-versions`, and checks
       formatting and warnings, also without Ecto. Credo, Doctor and Dialyzer followed the same day,
-      and on 2026-12-18 a job that checks every exported law with all six checkers.
+      and on 2026-12-18 a job that checks every exported law with all six checkers, and a coverage
+      report to Coveralls from the tests on Elixir 1.20. Coverage was 98.9% then.
 - [x] Prepare the Hex package: metadata, docs, `CHANGELOG.md` and `VERSION`, on 2026-12-17.
 - [ ] Publish 0.1.0: tag the commit `0.1.0` and run `mix hex.publish`. `CHANGELOG.md` is dated 2026-12-18.
 - [ ] Use it in an app for a while before calling it 1.0.0, which promises a stable API and format.
