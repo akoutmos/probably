@@ -110,6 +110,21 @@ theorem sizes_returns (count : Nat) (rows : List (Nat × Nat × Nat))
         · exact ⟨r, mem, zero⟩)
       exact ⟨wide', per', by simp [enough', rest], range⟩
 
+theorem spare_returns (wide : Nat) :
+    ∃ s : Nat, «spare/1» (.integer wide) = .ok (.integer s) := by
+  by_cases large : 9 ≤ wide
+  · refine ⟨2 ^ wide, ?_⟩
+    have large' : (9 : Int) ≤ wide := by omega
+    have shift : Erlang.erlang.«bsl/2» (.integer 1) (.integer wide) = .ok (.integer (2 ^ wide)) := by
+      have := bsl_returns 1 wide
+      simpa using this
+    rw [«spare/1».eq_def]
+    simp [large', shift]
+  · refine ⟨1, ?_⟩
+    have small' : ¬ (9 : Int) ≤ wide := by omega
+    rw [«spare/1».eq_def]
+    simp [small']
+
 theorem build_returns {bits : Nat} (either : bits = 8 ∨ bits = 16) {hs : List Nat} (up : Up hs)
     (small : ∀ h ∈ hs, h < 2 ^ 58) : ∃ (seed wide segments : Nat) (table : List UInt8),
       Good bits seed wide segments table (left bits seed wide segments table hs) ∧
@@ -122,7 +137,8 @@ theorem build_returns {bits : Nat} (either : bits = 8 ∨ bits = 16) {hs : List 
       (124118, 12, 1170), (37273, 11, 1204), (11193, 10, 1246), (3362, 9, 1301), (1010, 8, 1375),
       (304, 7, 1479), (92, 6, 1636), (28, 5, 1891), (9, 4, 2316), (3, 3, 3022), (0, 2, 5858)]
     (by simp) (by simp)
-  generalize cut : min (max ((((hs.length * per / 1000 + 1) / 2 ^ wide : Nat) : Int) - 1) 1) 65536 = g
+  obtain ⟨s, spared⟩ := spare_returns wide
+  generalize cut : min (max ((((hs.length * per / 1000 + s) / 2 ^ wide : Nat) : Int) - 1) 1) 65536 = g
   obtain ⟨segments, rfl⟩ := Int.eq_ofNat_of_zero_le (show 0 ≤ g by omega)
   obtain ⟨seed, table, good, returned⟩ := attempt_returns either
     (⟨low, high, by omega, by omega⟩ : Shape wide segments) up small hs.length 31 0 rfl
@@ -131,12 +147,11 @@ theorem build_returns {bits : Nat} (either : bits = 8 ∨ bits = 16) {hs : List 
   have part : Erlang.erlang.«div/2» (.integer (hs.length * per : Nat)) (.integer 1000) =
       .ok (.integer (hs.length * per / 1000 : Nat)) := by
     rw [Erlang.erlang.«div/2_nonneg» _ _ (by omega) (by omega)]; simp
-  have next := add_nat (hs.length * per / 1000) 1
-  simp only [Int.cast_ofNat_Int] at next
+  have next := add_nat (hs.length * per / 1000) s
   unfold «build/2»
   simp only [length, ok_bind]
   refine Eq.trans (congrArg (fun size => size >>= _) sized) ?_
-  simp only [ok_bind, product, part, next, bsr_nat, Erlang.erlang.«-/2_integers»,
+  simp only [ok_bind, product, part, spared, next, bsr_nat, Erlang.erlang.«-/2_integers»,
     Erlang.erlang.«max/2_integers», Erlang.erlang.«min/2_integers», cut]
   exact returned
 

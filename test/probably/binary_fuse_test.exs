@@ -56,10 +56,21 @@ defmodule Probably.BinaryFuseTest do
   end
 
   test "takes the space that the docs say" do
-    for {count, most} <- [{100, 15.5}, {1_000, 12.5}, {10_000, 11}, {100_000, 10}] do
+    for {count, most} <- [{100, 15.5}, {1_000, 12.5}, {10_000, 11.5}, {100_000, 10}] do
       per_item = 8 * byte_size(BinaryFuse.new(1..count).fingerprints) / count
       assert per_item <= most
       assert 8 * byte_size(BinaryFuse.new(1..count, 16).fingerprints) / count == 2 * per_item
+    end
+  end
+
+  # Just after segments get twice as long there are fewest of them, and with the sizes
+  # of the paper 1 attempt in 25 worked at 11,504 items, so some sets kept thousands
+  # of hashes in the list.
+  test "the first attempts work, also just after segments get longer" do
+    for count <- [3_362, 11_193, 11_504, 37_273], set <- 1..4 do
+      filter = BinaryFuse.new(for i <- 1..count, do: "id-#{set}-#{i}")
+      assert filter.rest == []
+      assert filter.seed <= 4, "seed #{filter.seed} for #{count} items"
     end
   end
 

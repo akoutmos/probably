@@ -104,7 +104,7 @@ defmodule Probably.BinaryFuse do
   defp build(hashes, bits) do
     count = length(hashes)
     {segment_bits, per_thousand} = sizes(@sizes, count)
-    cells = div(count * per_thousand, 1_000) + 1
+    cells = div(count * per_thousand, 1_000) + spare(segment_bits)
     segments = bsr(cells, segment_bits) - 1
     attempt(hashes, count, bits, segment_bits, min(max(segments, 1), @max_segments), 0)
   end
@@ -113,6 +113,13 @@ defmodule Probably.BinaryFuse do
     do: {segment_bits, per_thousand}
 
   defp sizes([_ | sizes], count), do: sizes(sizes, count)
+
+  # Just after segments get twice as long there are few of them, and the sizes of the
+  # paper then often fail: at 11,500 items 1 attempt in 25 worked, and 32 were not
+  # always enough. With segments of 512 cells or more, a filter gets one segment more.
+  # That costs at most 11% at 3,400 items, and less than 2% from 130,000 on.
+  defp spare(segment_bits) when segment_bits >= 9, do: bsl(1, segment_bits)
+  defp spare(_segment_bits), do: 1
 
   defp attempt(hashes, count, bits, segment_bits, segments, seed) do
     shape = {seed, segment_bits, segments}
