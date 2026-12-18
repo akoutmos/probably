@@ -30,6 +30,7 @@ defmodule Probably.KLL do
 
   | Size | Typical error | Limit at a million items | Encoded |
   |---|---|---|---|
+  | 64 (smallest) | 0.8% | 18% | 2.9 KB |
   | 100 | 0.5% | 11% | 4 KB |
   | 200 (default) | 0.3% | 5% | 8 KB |
   | 400 | 0.13% | 2% | 16 KB |

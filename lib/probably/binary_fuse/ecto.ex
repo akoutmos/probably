@@ -18,7 +18,7 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
       * `:bits` - size of the fingerprints of new values, 8 or 16. Defaults to 8
 
     A row takes a little more than `:bits` for each item: 11 KB for 8,000 of them, and
-    1.1 MB for a million.
+    1.2 MB for a million.
     """
 
     use Probably.Ecto.Type, sketch: Probably.BinaryFuse, merge: false

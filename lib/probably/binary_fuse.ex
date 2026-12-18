@@ -103,7 +103,7 @@ defmodule Probably.BinaryFuse do
   The filter of a list, or any other enumerable, with fingerprints of 8 or 16 bits.
 
   An item can be any term. Making a filter takes about 4 µs and 1 KB of memory for each
-  item. For a million items that is 4 seconds and 1 GB, for a filter of 1.1 MB, so make
+  item. For a million items that is 4 seconds and 1 GB, for a filter of 1.2 MB, so make
   large ones where there is room for that.
   """
   @spec new(Enumerable.t(), 8 | 16) :: t()
