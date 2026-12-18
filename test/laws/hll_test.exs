@@ -44,6 +44,7 @@ defmodule Probably.HLLLawsTest do
     # Reached only when two precisions differ, which the laws rule out.
     cutoff(&ArgumentError.exception/1)
     termination_suffix &HLL.rank/3, ~LEAN"partial_fixpoint"
+    termination_suffix &HLL.max_bytes/3, ~LEAN"partial_fixpoint"
     termination_suffix &__MODULE__.power/1, ~LEAN"partial_fixpoint"
     termination_suffix &__MODULE__.zeros/2, ~LEAN"partial_fixpoint"
 
@@ -73,7 +74,7 @@ defmodule Probably.HLLLawsTest do
       open HLLProof in
       obtain ⟨n, left, right, rfl, rfl, rfl, low, high⟩ := inputs requires
       obtain ⟨a, b, goodA, goodB, fromA, fromB, both, _⟩ := from_lists n low high left right
-      have merged := merge_returns n a b (by rw [goodA.length, goodB.length])
+      have merged := merge_returns goodA goodB
       simp [«sharding_is_exact:ensures/3», fromA, fromB, both, merged]
       """
 
@@ -111,8 +112,8 @@ defmodule Probably.HLLLawsTest do
       obtain ⟨n, a, rfl, rfl, goodA⟩ := sketch_valid validA
       obtain ⟨n', b, same, rfl, goodB⟩ := sketch_valid validB
       obtain rfl := same_precision same
-      have ab := merge_returns n a b (by rw [goodA.length, goodB.length])
-      have ba := merge_returns n b a (by rw [goodA.length, goodB.length])
+      have ab := merge_returns goodA goodB
+      have ba := merge_returns goodB goodA
       simp [«merge_commutes:ensures/3», sketch_eq, ab, ba, join_comm b a]
       """
 
@@ -130,10 +131,10 @@ defmodule Probably.HLLLawsTest do
       obtain rfl := same_precision same
       obtain ⟨n'', c, same, rfl, goodC⟩ := sketch_valid validC
       obtain rfl := same_precision same
-      have ab := merge_returns n a b (by rw [goodA.length, goodB.length])
-      have bc := merge_returns n b c (by rw [goodB.length, goodC.length])
-      have ab_c := merge_returns n (join a b) c (by rw [(join_good goodA goodB).length, goodC.length])
-      have a_bc := merge_returns n a (join b c) (by rw [(join_good goodB goodC).length, goodA.length])
+      have ab := merge_returns goodA goodB
+      have bc := merge_returns goodB goodC
+      have ab_c := merge_returns (join_good goodA goodB) goodC
+      have a_bc := merge_returns goodA (join_good goodB goodC)
       simp [«merge_associates:ensures/4», sketch_eq, ab, bc, ab_c, a_bc, join_assoc]
       """
 
@@ -143,7 +144,7 @@ defmodule Probably.HLLLawsTest do
       proof: ~LEAN"""
       open HLLProof in
       obtain ⟨n, bytes, rfl, rfl, good⟩ := sketch_valid requires
-      have merged := merge_returns n bytes bytes rfl
+      have merged := merge_returns good good
       simp [«merge_is_idempotent:ensures/2», sketch_eq, merged, join_self]
       """
 
@@ -177,7 +178,7 @@ defmodule Probably.HLLLawsTest do
       obtain ⟨n, a, rfl, rfl, goodA⟩ := sketch_valid validA
       obtain ⟨n', b, same, rfl, goodB⟩ := sketch_valid validB
       obtain rfl := same_precision same
-      have merged := merge_returns n a b (by rw [goodA.length, goodB.length])
+      have merged := merge_returns goodA goodB
       simp [«merge_stays_valid:ensures/3», sketch_eq, merged, valid_of_good (join_good goodA goodB)]
       """
   end

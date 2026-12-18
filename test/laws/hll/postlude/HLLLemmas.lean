@@ -83,34 +83,53 @@ theorem join_unit (a : List UInt8) (i : Nat) (k : UInt8) (within : i < a.length)
 
 /-! What the translated functions return. -/
 
-theorem max_bytes_returns (left right acc : List UInt8) (same : left.length = right.length) :
-    «max_bytes/3» (bin left) (bin right) (bin acc) = .ok (bin (acc ++ join left right)) := by
-  induction left generalizing right acc with
-  | nil =>
-    cases right with
-    | nil =>
-      rw [«max_bytes/3».eq_def]
-      simp [matchInteger_byte_nil, matchEnd_byte_nil, join]
-    | cons => simp at same
-  | cons a left ih =>
-    cases right with
-    | nil => simp at same
-    | cons b right =>
-      have top : max (a.toNat : Int) (b.toNat : Int) = ((max a b).toNat : Int) := by
-        rw [byte_max]; omega
-      rw [«max_bytes/3».eq_def]
-      simp only [matchInteger_byte, extract_some, matchTail_bin, Erlang.erlang.«max/2_integers»]
-      have step := ih right (acc ++ [max a b]) (by simpa using same)
-      simp only [bind, Except.bind, bin_segment, byte_segment (max a b) _ top, append_bytes]
-      rw [step]
-      simp [join]
+theorem ok_bind {α β : Type} (value : α) (next : α → Except Lynx.Exception β) :
+    (Except.ok value >>= next) = next value := rfl
 
-theorem merge_returns (n : Int) (left right : List UInt8) (same : left.length = right.length) :
+theorem ok_bind' {α β : Type} (value : α) (next : α → Except Lynx.Exception β) :
+    (Except.ok value).bind next = next value := rfl
+
+/-- The higher of two registers, as a byte of a binary. -/
+theorem max_segment (a b : UInt8) :
+    integerSegment (.integer (max (a.toNat : Int) (b.toNat : Int))) (.integer 8) 1 Bool.false =
+      .ok (bin [max a b]) := byte_segment _ _ (by rw [byte_max]; omega)
+
+/-- Every step takes sixteen registers of both sketches.
+
+`simp` has to write out the steps that hold by definition. Otherwise the kernel looks for them
+again by unfolding all 32 matches, and takes 6 seconds instead of 0.2. -/
+theorem max_bytes_returns (steps : Nat) : ∀ left right acc : List UInt8,
+    left.length = 16 * steps → right.length = 16 * steps →
+      «max_bytes/3» (bin left) (bin right) (bin acc) = .ok (bin (acc ++ join left right)) := by
+  induction steps with
+  | zero =>
+    intro left right acc noLeft noRight
+    obtain rfl := List.eq_nil_of_length_eq_zero noLeft
+    obtain rfl := List.eq_nil_of_length_eq_zero noRight
+    rw [«max_bytes/3».eq_def]
+    simp [matchInteger_byte_nil, matchEnd_byte_nil, join]
+  | succ steps ih =>
+    intro left right acc sameLeft sameRight
+    iterate 16
+      obtain ⟨_, left, rfl⟩ := List.exists_cons_of_length_pos (l := left) (by omega)
+      obtain ⟨_, right, rfl⟩ := List.exists_cons_of_length_pos (l := right) (by omega)
+      rw [List.length_cons] at sameLeft sameRight
+    rw [«max_bytes/3».eq_def]
+    simp (implicitDefEqProofs := false) only [matchInteger_byte, extract_some, matchTail_bin,
+      Erlang.erlang.«max/2_integers», ok_bind, ok_bind', bin_segment, max_segment, append_bytes]
+    rw [ih _ _ _ (by omega) (by omega)]
+    simp [join]
+
+theorem merge_returns {n : Nat} {left right : List UInt8} (goodLeft : Good n left)
+    (goodRight : Good n right) :
     «merge/2» (sk (.integer n) (bin left)) (sk (.integer n) (bin right)) =
       .ok (sk (.integer n) (bin (join left right))) := by
+  have steps : 2 ^ n = 16 * 2 ^ (n - 4) := by
+    rw [show 16 = 2 ^ 4 by rfl, ← Nat.pow_add, Nat.add_sub_cancel' goodLeft.low]
   have bytes : «max_bytes/3» (bin left) (bin right) (.bitstring ⟨#[]⟩ 0 (valid_aligned _)) =
       .ok (bin (join left right)) := by
-    simpa using max_bytes_returns left right [] same
+    simpa using max_bytes_returns _ left right [] (goodLeft.length.trans steps)
+      (goodRight.length.trans steps)
   unfold «merge/2»
   simp [Term.getMapKeys, bytes]
 
