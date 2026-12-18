@@ -76,6 +76,7 @@ Made while building, and open to change:
 | A binary fuse filter gets `merge: false` in its Ecto type, and `Probably.Ecto.merge/5` raises for it | It cannot be merged. The error says to make a new one and save that |
 | Other contents are tuples of 56-bit integers, in a tree of tuples | Measured in `bench/bloom_representations.exs`. OTP's `:array` was slower, cannot be compared for equality, and changes inside between releases |
 | Bits within a block come from a small generator, not double hashing | Double hashing repeats itself within 896 bits: at a target of 0.0001% it was wrong 33 times too often |
+| Law groups run one at a time, each with 10 minutes, through `Probably.LawCase` | Lean keeps every core busy for a group. All ten at once timed out after ExUnit's 60 seconds on GitHub's 4-core machines. One at a time they take 83 seconds in all on a laptop |
 
 ## What exists
 

@@ -1,6 +1,5 @@
 defmodule Probably.BinaryFuseLawsTest do
-  use ExUnit.Case, async: true
-  use Lynx.Case
+  use Probably.LawCase
 
   import Probably.LawHelpers
   alias Probably.BinaryFuse
