@@ -1,7 +1,5 @@
-# Probably
-
 <p align="center">
-  Answer questions about millions of items in a fraction of the memory. In pure Elixir, with proofs.
+  <img align="center" width="100%" src="images/probably_banner.png" alt="Probably hero banner">
 </p>
 
 <p align="center">
@@ -10,11 +8,16 @@
   </a>
 
   <a href="https://github.com/akoutmos/probably/actions">
-    <img alt="GitHub Workflow Status (master)" src="https://img.shields.io/github/actions/workflow/status/akoutmos/probably/main.yml?label=Build%20Status&style=for-the-badge&branch=master">
+    <img alt="GitHub Workflow Status (master)"
+    src="https://img.shields.io/github/actions/workflow/status/akoutmos/probably/main.yml?label=Build&style=for-the-badge&branch=master">
+  </a>
+
+  <a href="https://coveralls.io/github/akoutmos/probably?branch=master">
+    <img alt="Coveralls master branch" src="https://img.shields.io/coveralls/github/akoutmos/probably/master?style=for-the-badge">
   </a>
 
   <a href="https://github.com/sponsors/akoutmos">
-    <img alt="Support the project" src="https://img.shields.io/badge/Support%20the%20project-%E2%9D%A4-lightblue?style=for-the-badge">
+    <img alt="Support Probably" src="https://img.shields.io/badge/Support%20Probably-%E2%9D%A4-lightblue?style=for-the-badge">
   </a>
 </p>
 
@@ -27,17 +30,17 @@ one of the week.
 
 Structures like that are called sketches. Probably has nine:
 
-| Question | Sketch | Size | How far off |
-|---|---|---|---|
-| How many distinct items were there? | `Probably.HLL` | 16 KB | Typically by 0.8% |
-| Have I seen this item? | `Probably.Bloom` | 1.2 MB for a million items | "No" is always right, but 1% of items that were not added get a "yes" |
-| Is this item in a set that never changes? | `Probably.BinaryFuse` | 1.2 MB for a million items | "No" is always right, but 0.4% of items that are not in the set get a "yes" |
-| How often was this item added? | `Probably.CountMin` | 95 KB | Never too low, and 99% of the time at most 0.1% of the total too high |
-| How similar are these two sets? | `Probably.MinHash` | 7 KB | Typically by up to 1.6 points |
-| Which items were added most often? | `Probably.MisraGries` | 200 items and their counts | Never too high, and at most 1% of the total too low |
-| What are the median and the 99th percentile? | `Probably.KLL` | 8 KB | Typically by 0.3 points, and never by more than it says |
-| What does a random sample look like? | `Probably.Reservoir` | 1,000 items | Shares of the sample typically by up to 1.6 points |
-| Which items differ between these two sets? | `Probably.IBLT` | 7 KB for 100 differences | Finds all of them or says that there are too many, but for a tiny chance of a wrong answer |
+| Question                                     | Sketch                | Size                       | How far off                                                                                |
+| -------------------------------------------- | --------------------- | -------------------------- | ------------------------------------------------------------------------------------------ |
+| How many distinct items were there?          | `Probably.HLL`        | 16 KB                      | Typically by 0.8%                                                                          |
+| Have I seen this item?                       | `Probably.Bloom`      | 1.2 MB for a million items | "No" is always right, but 1% of items that were not added get a "yes"                      |
+| Is this item in a set that never changes?    | `Probably.BinaryFuse` | 1.2 MB for a million items | "No" is always right, but 0.4% of items that are not in the set get a "yes"                |
+| How often was this item added?               | `Probably.CountMin`   | 95 KB                      | Never too low, and 99% of the time at most 0.1% of the total too high                      |
+| How similar are these two sets?              | `Probably.MinHash`    | 7 KB                       | Typically by up to 1.6 points                                                              |
+| Which items were added most often?           | `Probably.MisraGries` | 200 items and their counts | Never too high, and at most 1% of the total too low                                        |
+| What are the median and the 99th percentile? | `Probably.KLL`        | 8 KB                       | Typically by 0.3 points, and never by more than it says                                    |
+| What does a random sample look like?         | `Probably.Reservoir`  | 1,000 items                | Shares of the sample typically by up to 1.6 points                                         |
+| Which items differ between these two sets?   | `Probably.IBLT`       | 7 KB for 100 differences   | Finds all of them or says that there are too many, but for a tiny chance of a wrong answer |
 
 These are the defaults. All of them can be made more accurate, or smaller: see
 [Choosing settings](#choosing-settings).
@@ -251,42 +254,42 @@ Each sketch trades size for accuracy through its settings, which are the argumen
 options of its Ecto type. Sizes are those of the encoded sketch, which is what a column holds.
 "Typically" means one standard deviation: about two answers in three are at least that close.
 
-| Sketch | Setting | How far off | Size |
-|---|---|---|---|
-| HyperLogLog | `precision: 10` | Typically by 3.2% | 1.0 KB |
-| | `precision: 12` | Typically by 1.6% | 4 KB |
-| | `precision: 14` (default) | Typically by 0.8% | 16 KB |
-| | `precision: 16` | Typically by 0.4% | 66 KB |
-| Bloom filter, for a million items | `error_rate: 0.1` | 1 in 10 items that were not added get a "yes" | 0.6 MB |
-| | `error_rate: 0.01` (default) | 1 in 100 | 1.2 MB |
-| | `error_rate: 0.001` | 1 in 1,000 | 1.9 MB |
-| | `error_rate: 0.0001` | 1 in 10,000 | 2.6 MB |
-| Binary fuse filter, for a million items | `bits: 8` (default) | 1 in 256 items that are not in the set get a "yes" | 1.2 MB |
-| | `bits: 16` | 1 in 65,536 | 2.3 MB |
-| Count-Min | `error: 0.01` | 99% of estimates at most 1% of the total too high | 10 KB |
-| | `error: 0.001` (default) | 99% at most 0.1% of the total too high | 95 KB |
-| | `error: 0.0001` | 99% at most 0.01% of the total too high | 950 KB |
-| | `error: 0.001, confidence: 0.999` | 99.9% at most 0.1% of the total too high | 133 KB |
-| MinHash | `slots: 256` | Typically by up to 3.1 points | 1.8 KB |
-| | `slots: 1_024` (default) | Typically by up to 1.6 points | 7 KB |
-| | `slots: 4_096` | Typically by up to 0.8 points | 29 KB |
-| | `slots: 16_384` | Typically by up to 0.4 points | 115 KB |
-| Misra-Gries | `size: 10` | Never too high, and at most 9% of the total too low | Up to 20 items and their counts |
-| | `size: 100` (default) | At most 1% of the total too low | Up to 200 |
-| | `size: 1_000` | At most 0.1% of the total too low | Up to 2,000 |
-| | `size: 10_000` | At most 0.01% of the total too low | Up to 20,000 |
-| KLL, for a million items | `size: 64` | Typically by 0.8 points, and at most by 18 | 2.9 KB |
-| | `size: 100` | Typically by 0.5 points, and at most by 11 | 4 KB |
-| | `size: 200` (default) | Typically by 0.3 points, and at most by 5 | 8 KB |
-| | `size: 400` | Typically by 0.13 points, and at most by 2 | 16 KB |
-| | `size: 800` | Typically by 0.07 points, and at most by 1 | 29 KB |
-| Reservoir | `size: 100` | Shares typically by up to 5 points | 100 items |
-| | `size: 1_000` (default) | Shares typically by up to 1.6 points | 1,000 items |
-| | `size: 10_000` | Shares typically by up to 0.5 points | 10,000 items |
-| IBLT, with integer ids | `differences: 10` | Finds up to 10 differences. With 10, fails less than once in 1,000 times | 2.5 KB |
-| | `differences: 100` (default) | Finds up to 100 | 7 KB |
-| | `differences: 1_000` | Finds up to 1,000 | 49 KB |
-| | `differences: 10_000` | Finds up to 10,000 | 450 KB |
+| Sketch                                  | Setting                           | How far off                                                              | Size                            |
+| --------------------------------------- | --------------------------------- | ------------------------------------------------------------------------ | ------------------------------- |
+| HyperLogLog                             | `precision: 10`                   | Typically by 3.2%                                                        | 1.0 KB                          |
+|                                         | `precision: 12`                   | Typically by 1.6%                                                        | 4 KB                            |
+|                                         | `precision: 14` (default)         | Typically by 0.8%                                                        | 16 KB                           |
+|                                         | `precision: 16`                   | Typically by 0.4%                                                        | 66 KB                           |
+| Bloom filter, for a million items       | `error_rate: 0.1`                 | 1 in 10 items that were not added get a "yes"                            | 0.6 MB                          |
+|                                         | `error_rate: 0.01` (default)      | 1 in 100                                                                 | 1.2 MB                          |
+|                                         | `error_rate: 0.001`               | 1 in 1,000                                                               | 1.9 MB                          |
+|                                         | `error_rate: 0.0001`              | 1 in 10,000                                                              | 2.6 MB                          |
+| Binary fuse filter, for a million items | `bits: 8` (default)               | 1 in 256 items that are not in the set get a "yes"                       | 1.2 MB                          |
+|                                         | `bits: 16`                        | 1 in 65,536                                                              | 2.3 MB                          |
+| Count-Min                               | `error: 0.01`                     | 99% of estimates at most 1% of the total too high                        | 10 KB                           |
+|                                         | `error: 0.001` (default)          | 99% at most 0.1% of the total too high                                   | 95 KB                           |
+|                                         | `error: 0.0001`                   | 99% at most 0.01% of the total too high                                  | 950 KB                          |
+|                                         | `error: 0.001, confidence: 0.999` | 99.9% at most 0.1% of the total too high                                 | 133 KB                          |
+| MinHash                                 | `slots: 256`                      | Typically by up to 3.1 points                                            | 1.8 KB                          |
+|                                         | `slots: 1_024` (default)          | Typically by up to 1.6 points                                            | 7 KB                            |
+|                                         | `slots: 4_096`                    | Typically by up to 0.8 points                                            | 29 KB                           |
+|                                         | `slots: 16_384`                   | Typically by up to 0.4 points                                            | 115 KB                          |
+| Misra-Gries                             | `size: 10`                        | Never too high, and at most 9% of the total too low                      | Up to 20 items and their counts |
+|                                         | `size: 100` (default)             | At most 1% of the total too low                                          | Up to 200                       |
+|                                         | `size: 1_000`                     | At most 0.1% of the total too low                                        | Up to 2,000                     |
+|                                         | `size: 10_000`                    | At most 0.01% of the total too low                                       | Up to 20,000                    |
+| KLL, for a million items                | `size: 64`                        | Typically by 0.8 points, and at most by 18                               | 2.9 KB                          |
+|                                         | `size: 100`                       | Typically by 0.5 points, and at most by 11                               | 4 KB                            |
+|                                         | `size: 200` (default)             | Typically by 0.3 points, and at most by 5                                | 8 KB                            |
+|                                         | `size: 400`                       | Typically by 0.13 points, and at most by 2                               | 16 KB                           |
+|                                         | `size: 800`                       | Typically by 0.07 points, and at most by 1                               | 29 KB                           |
+| Reservoir                               | `size: 100`                       | Shares typically by up to 5 points                                       | 100 items                       |
+|                                         | `size: 1_000` (default)           | Shares typically by up to 1.6 points                                     | 1,000 items                     |
+|                                         | `size: 10_000`                    | Shares typically by up to 0.5 points                                     | 10,000 items                    |
+| IBLT, with integer ids                  | `differences: 10`                 | Finds up to 10 differences. With 10, fails less than once in 1,000 times | 2.5 KB                          |
+|                                         | `differences: 100` (default)      | Finds up to 100                                                          | 7 KB                            |
+|                                         | `differences: 1_000`              | Finds up to 1,000                                                        | 49 KB                           |
+|                                         | `differences: 10_000`             | Finds up to 10,000                                                       | 450 KB                          |
 
 Filters grow with the number of items they are for, and the other sketches do not. Their error
 rates are exact, as an average over all the items they could be given. Misra-Gries and
@@ -413,17 +416,17 @@ do not cover.
 With a million short strings and the default sizes, on an Apple M5 Pro, and floats for KLL. Adding and
 asking include the time to hash an item:
 
-| Sketch | Add an item | Ask | Merge | Encode | Decode |
-|---|---|---|---|---|---|
-| HyperLogLog | 0.07 µs | 270 µs | 190 µs | 7 µs | 23 µs |
-| Bloom filter, for a million items at 1% | 0.24 µs | 0.07 µs | 1,200 µs | 1,700 µs | 7,300 µs |
-| Count-Min | 0.22 µs | 0.07 µs | 120 µs | 100 µs | 230 µs |
-| MinHash | 0.04 µs | 2.5 µs | 6 µs | 7 µs | 16 µs |
-| Misra-Gries | 0.12 µs | 7 µs for the top 10 | 8 µs | 8 µs | 6 µs |
-| Binary fuse filter | 4.2 µs, to make it | 0.09 µs | - | 480 µs | 440 µs |
-| KLL | 0.10 µs | 88 µs for a quantile | 47 µs | 11 µs | 31 µs |
-| Reservoir | 0.08 µs | 2 µs for the sample | 32 µs | 28 µs | 54 µs |
-| IBLT | 0.47 µs | 91 µs to find 100 differences | 25 µs | 34 µs | 25 µs |
+| Sketch                                  | Add an item        | Ask                           | Merge    | Encode   | Decode   |
+| --------------------------------------- | ------------------ | ----------------------------- | -------- | -------- | -------- |
+| HyperLogLog                             | 0.07 µs            | 270 µs                        | 190 µs   | 7 µs     | 23 µs    |
+| Bloom filter, for a million items at 1% | 0.24 µs            | 0.07 µs                       | 1,200 µs | 1,700 µs | 7,300 µs |
+| Count-Min                               | 0.22 µs            | 0.07 µs                       | 120 µs   | 100 µs   | 230 µs   |
+| MinHash                                 | 0.04 µs            | 2.5 µs                        | 6 µs     | 7 µs     | 16 µs    |
+| Misra-Gries                             | 0.12 µs            | 7 µs for the top 10           | 8 µs     | 8 µs     | 6 µs     |
+| Binary fuse filter                      | 4.2 µs, to make it | 0.09 µs                       | -        | 480 µs   | 440 µs   |
+| KLL                                     | 0.10 µs            | 88 µs for a quantile          | 47 µs    | 11 µs    | 31 µs    |
+| Reservoir                               | 0.08 µs            | 2 µs for the sample           | 32 µs    | 28 µs    | 54 µs    |
+| IBLT                                    | 0.47 µs            | 91 µs to find 100 differences | 25 µs    | 34 µs    | 25 µs    |
 
 Run `mix run bench/hll.exs`, or any of the others in `bench`, for those of your machine. The scripts
 for KLL, IBLT and the binary fuse filter use integers.
