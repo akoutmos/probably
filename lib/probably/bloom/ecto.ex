@@ -28,6 +28,8 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
 
     @impl true
     def init(opts) do
+      warn_unknown(opts, [:items, :error_rate])
+
       items = Keyword.get(opts, :items)
       error_rate = Keyword.get(opts, :error_rate, 0.01)
 

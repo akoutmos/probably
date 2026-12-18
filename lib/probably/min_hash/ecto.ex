@@ -22,6 +22,8 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
 
     @impl true
     def init(opts) do
+      warn_unknown(opts, [:slots])
+
       case Keyword.get(opts, :slots, 1_024) do
         slots when slots in 1..65_536 ->
           %{slots: MinHash.new(slots).slots}

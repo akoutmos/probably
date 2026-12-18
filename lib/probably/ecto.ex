@@ -33,6 +33,9 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
           field :response_times, Probably.KLL.Ecto, size: 200
         end
 
+    Options are checked when the schema compiles. A value out of range raises, and an
+    option the type does not take, such as `precison: 10`, gets a warning.
+
     PostgreSQL is the only supported database, as it is the only one this is tested
     with.
 

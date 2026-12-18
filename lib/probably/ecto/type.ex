@@ -8,8 +8,67 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
     #     keys as the sketch does
     #   * `misfit/1` - the error for a sketch that does not fit
     #
-    # `merge: false` is for sketches that cannot be merged.
+    # `merge: false` is for sketches that cannot be merged. `init/1` should call
+    # `warn_unknown/2` with the options it takes.
     @moduledoc false
+
+    # Ecto gives `init/1` every option of `field/3`, its own too, and checks none of
+    # them for a parameterized type. These are its own as of Ecto 3.15, and `:field`
+    # and `:schema`, which it adds. One that a later Ecto adds only gets a warning.
+    @ecto_options [
+      :default,
+      :source,
+      :autogenerate,
+      :read_after_writes,
+      :virtual,
+      :primary_key,
+      :load_in_query,
+      :redact,
+      :foreign_key,
+      :on_replace,
+      :defaults,
+      :type,
+      :where,
+      :references,
+      :skip_default_validation,
+      :writable,
+      :on_writable_violation,
+      :field,
+      :schema
+    ]
+
+    @doc false
+    @spec warn_unknown(keyword(), [atom(), ...], module()) :: :ok
+    def warn_unknown(opts, known, type) do
+      case for({key, _value} <- opts, key not in known and key not in @ecto_options, do: key) do
+        [] ->
+          :ok
+
+        unknown ->
+          where =
+            if opts[:field] && opts[:schema],
+              do: " for field #{inspect(opts[:field])} of #{inspect(opts[:schema])}"
+
+          # From the schema on, so that the warning points at the field.
+          {:current_stacktrace, stack} = Process.info(self(), :current_stacktrace)
+
+          IO.warn(
+            "unknown #{if match?([_], unknown), do: "option", else: "options"} #{listed(unknown)}" <>
+              "#{where}. #{inspect(type)} takes #{listed(known)}, besides those of Ecto",
+            Enum.drop_while(stack, &inside?/1)
+          )
+      end
+    end
+
+    defp inside?({module, _function, _arity, _location}),
+      do: module == Process or String.starts_with?(inspect(module), ["Probably.", "Ecto."])
+
+    defp listed([key]), do: inspect(key)
+
+    defp listed(keys) do
+      {keys, [last]} = Enum.split(keys, -1)
+      Enum.map_join(keys, ", ", &inspect/1) <> " and " <> inspect(last)
+    end
 
     defmacro __using__(opts) do
       module = Keyword.fetch!(opts, :sketch)
@@ -20,6 +79,9 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
 
         @impl true
         def type(_params), do: :binary
+
+        defp warn_unknown(opts, known),
+          do: Probably.Ecto.Type.warn_unknown(opts, known, __MODULE__)
 
         # Only sketches, never bytes: what is cast comes from outside, so accepting
         # an encoded sketch would let a form submission forge one.

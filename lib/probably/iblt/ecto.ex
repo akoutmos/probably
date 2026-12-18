@@ -29,6 +29,8 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
 
     @impl true
     def init(opts) do
+      warn_unknown(opts, [:differences])
+
       case Keyword.get(opts, :differences, 100) do
         differences when differences in 1..1_000_000 ->
           %{width: IBLT.new(differences).width, differences: differences}

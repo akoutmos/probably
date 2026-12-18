@@ -22,6 +22,8 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
 
     @impl true
     def init(opts) do
+      warn_unknown(opts, [:precision])
+
       case Keyword.get(opts, :precision, 14) do
         precision when precision in 4..16 ->
           %{precision: precision}

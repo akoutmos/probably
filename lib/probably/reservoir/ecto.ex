@@ -23,6 +23,8 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
 
     @impl true
     def init(opts) do
+      warn_unknown(opts, [:size])
+
       case Keyword.get(opts, :size, 1_000) do
         size when size in 1..10_000 ->
           %{size: size}

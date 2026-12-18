@@ -123,6 +123,67 @@ defmodule Probably.EctoTest do
 
       assert MinHash.Ecto.init(slots: 100).slots == MinHash.new(100).slots
     end
+
+    # Ecto checks no options of a parameterized type, so without this a misspelled one
+    # would quietly give the default.
+    test "that are unknown get a warning" do
+      for {type, opts, known} <- [
+            {HLL.Ecto, [precison: 10], ":precision"},
+            {Bloom.Ecto, [items: 10, error: 0.1], ":items and :error_rate"},
+            {CountMin.Ecto, [error_rate: 0.1], ":error and :confidence"},
+            {MinHash.Ecto, [slot: 10], ":slots"},
+            {MisraGries.Ecto, [sizes: 10], ":size"},
+            {Reservoir.Ecto, [sizes: 10], ":size"},
+            {KLL.Ecto, [sizes: 100], ":size"},
+            {IBLT.Ecto, [difference: 10], ":differences"},
+            {BinaryFuse.Ecto, [bit: 16], ":bits"}
+          ] do
+        [{key, _value} | _] = Enum.reverse(opts)
+        warning = ExUnit.CaptureIO.capture_io(:stderr, fn -> type.init(opts) end)
+
+        assert warning =~
+                 "unknown option #{inspect(key)}. #{inspect(type)} takes #{known}, besides those of Ecto"
+      end
+
+      warning =
+        ExUnit.CaptureIO.capture_io(:stderr, fn -> KLL.Ecto.init(a: 1, b: 2, size: 64) end)
+
+      assert warning =~ "unknown options :a and :b. Probably.KLL.Ecto takes :size"
+    end
+
+    test "of Ecto get no warning" do
+      opts = [
+        default: nil,
+        source: :times,
+        redact: true,
+        load_in_query: false,
+        writable: :insert,
+        field: :response_times,
+        schema: DailyStats
+      ]
+
+      assert ExUnit.CaptureIO.capture_io(:stderr, fn -> KLL.Ecto.init(opts) end) == ""
+    end
+
+    test "that are unknown get a warning that points at the field" do
+      warning =
+        ExUnit.CaptureIO.capture_io(:stderr, fn ->
+          Code.compile_string(~S"""
+          defmodule Probably.EctoTest.Misspelled do
+            use Ecto.Schema
+
+            schema "misspelled" do
+              field :visitors, Probably.HLL.Ecto, precison: 10, redact: true
+            end
+          end
+          """)
+        end)
+
+      assert warning =~
+               "unknown option :precison for field :visitors of Probably.EctoTest.Misspelled"
+
+      assert warning =~ "nofile:5"
+    end
   end
 
   describe "cast" do

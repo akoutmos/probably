@@ -27,6 +27,8 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
 
     @impl true
     def init(opts) do
+      warn_unknown(opts, [:bits])
+
       case Keyword.get(opts, :bits, 8) do
         bits when bits in [8, 16] -> %{bits: bits}
         bits -> raise ArgumentError, "expected :bits to be 8 or 16, got: #{inspect(bits)}"
