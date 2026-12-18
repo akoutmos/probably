@@ -23,6 +23,7 @@ defmodule Probably.MixProject do
       # ignores these, and needs `LAWS=0 mix test test/probably`.
       test_load_filters: [&test_file?/1],
       test_ignore_filters: [&String.starts_with?(&1, "test/laws/")],
+      test_coverage: [tool: ExCoveralls],
       package: package(),
       docs: docs(),
       dialyzer: dialyzer()
@@ -30,6 +31,17 @@ defmodule Probably.MixProject do
   end
 
   def application, do: [extra_applications: [:logger]]
+
+  def cli do
+    [
+      preferred_envs: [
+        coveralls: :test,
+        "coveralls.detail": :test,
+        "coveralls.html": :test,
+        "coveralls.github": :test
+      ]
+    ]
+  end
 
   defp test_file?(path),
     do:
@@ -58,7 +70,13 @@ defmodule Probably.MixProject do
       source_ref: project_version(),
       # The README references its images as images/..., which works on GitHub, hex.pm and in the docs
       assets: %{"images" => "images"},
-      extras: ["README.md", "guides/proofs.md", "CHANGELOG.md", "LICENSE"],
+      # The README starts with a banner instead of a heading, which would be its title
+      extras: [
+        {"README.md", title: "Probably"},
+        "guides/proofs.md",
+        "CHANGELOG.md",
+        "LICENSE"
+      ],
       groups_for_modules: [
         Sketches: [
           Probably.HLL,
@@ -112,6 +130,7 @@ defmodule Probably.MixProject do
       # In dev too, because .formatter.exs imports its rules.
       {:ecto_sql, "~> 3.13", only: [:dev, :test]},
       {:postgrex, "~> 0.20", only: :test},
+      {:excoveralls, "~> 0.18", only: :test, runtime: false},
       {:ex_doc, "~> 0.40", only: :dev, runtime: false},
       {:doctor, "~> 0.23", only: :dev, runtime: false},
       {:credo, "~> 1.7", only: :dev, runtime: false},
