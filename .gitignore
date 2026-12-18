@@ -1,0 +1,9 @@
+/_build/
+/deps/
+/doc/
+/tmp/
+*.ez
+erl_crash.dump
+/priv/plts/
+/probably-*.tar
+.DS_Store
