@@ -2,7 +2,7 @@ defmodule Probably.BloomTest do
   use ExUnit.Case, async: true
   doctest Probably.Bloom
 
-  alias Probably.{Bloom, Codec}
+  alias Probably.{Bloom, Codec, Hash}
 
   # One more or one less block than fills the tree's levels, and a few between.
   @sizes [1, 2, 31, 32, 33, 1023, 1024, 1025, 1057, 32_768, 32_769, 33_793]
@@ -49,6 +49,25 @@ defmodule Probably.BloomTest do
 
   test "an empty filter has no members" do
     refute Enum.any?(1..1_000, &Bloom.member?(Bloom.new(10), &1))
+  end
+
+  test "add_hash and member_hash? take hashes in 0..2**58 - 1, as add makes them" do
+    filter = Bloom.new(100)
+
+    for item <- [0, "a", {:user, 1}] do
+      hash = Hash.hash(item)
+      assert Bloom.add_hash(filter, hash) === Bloom.add(filter, item)
+      assert Bloom.member_hash?(Bloom.add(filter, item), hash)
+      refute Bloom.member_hash?(filter, hash)
+    end
+
+    for hash <- [0, 2 ** 58 - 1] do
+      assert Bloom.member_hash?(Bloom.add_hash(filter, hash), hash)
+    end
+
+    for function <- [&Bloom.add_hash/2, &Bloom.member_hash?/2], hash <- [-1, 2 ** 58, 1.0] do
+      assert_raise FunctionClauseError, fn -> function.(filter, hash) end
+    end
   end
 
   test "sizes are checked" do

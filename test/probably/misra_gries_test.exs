@@ -123,9 +123,15 @@ defmodule Probably.MisraGriesTest do
     assert MisraGries.estimate(MisraGries.merge(sketch, sketch), "a") == 6
   end
 
-  test "sizes are checked" do
+  test "sizes and limits are checked" do
     for size <- [0, -1, 65_536, 1.0] do
       assert_raise FunctionClauseError, fn -> MisraGries.new(Enum.at([size], 0)) end
+    end
+
+    for limit <- [-1, 1.0, nil] do
+      assert_raise FunctionClauseError, fn ->
+        MisraGries.top(MisraGries.new(), Enum.at([limit], 0))
+      end
     end
 
     assert_raise ArgumentError, ~r/different sizes/, fn ->

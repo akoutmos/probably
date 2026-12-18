@@ -53,6 +53,70 @@ defmodule Probably.HLLTest do
     end
   end
 
+  # Hashes have 58 bits, so a register goes up to 59 - precision, and near 2 ** 58
+  # items many registers are there, which the estimate must allow for. No test can
+  # add that many items, so registers are drawn as they would be: at most k when none
+  # of the items in a register, `n / m` on average, got a rank above k, which happens
+  # with a chance of exp(-n / m / 2 ** k).
+  test "the error stays as small near the top of the hash range" do
+    :rand.seed(:exsss, {1, 2, 3})
+    precision = 12
+    m = 2 ** precision
+    highest = 59 - precision
+
+    for n <- [2 ** 56, 2 ** 58] do
+      errors =
+        for _ <- 1..100 do
+          registers =
+            for _ <- 1..m, into: <<>> do
+              most = n / m / -:math.log(:rand.uniform_real())
+              <<if(most <= 1, do: 0, else: min(ceil(:math.log2(most)), highest))>>
+            end
+
+          sketch = %HLL{precision: precision, registers: registers}
+          assert HLL.valid?(sketch)
+          (HLL.estimate(sketch) - n) / n
+        end
+
+      expected = 1.04 / :math.sqrt(m)
+      rms = :math.sqrt(Enum.sum(Enum.map(errors, &(&1 * &1))) / 100)
+      bias = Enum.sum(errors) / 100
+
+      assert rms < expected * 1.35, "rms #{rms} for n=#{n}, expected #{expected}"
+      assert abs(bias) < expected * 0.5, "bias #{bias} for n=#{n}"
+    end
+  end
+
+  test "add_hash takes hashes in 0..2**58 - 1, as add makes them" do
+    for item <- [0, "a", {:user, 1}] do
+      assert HLL.add_hash(HLL.new(), Hash.hash(item)) === HLL.add(HLL.new(), item)
+    end
+
+    # The low bits pick the register. It keeps the number of zeros that the rest of
+    # the hash starts with, plus one.
+    sketch = HLL.new(4)
+    last = HLL.add_hash(sketch, 2 ** 58 - 1)
+    assert last.registers == :binary.copy(<<0>>, 15) <> <<1>>
+    assert :binary.at(HLL.add_hash(sketch, 2 ** 57).registers, 0) == 54
+
+    # When the rest is all zeros, the register gets the highest rank there is.
+    top = HLL.add_hash(sketch, 0)
+    assert top.registers == <<55>> <> :binary.copy(<<0>>, 15)
+    assert HLL.valid?(top)
+    assert HLL.estimate(top) == 1
+    assert Codec.decode(Codec.encode(top)) == {:ok, top}
+
+    for hash <- [-1, 2 ** 58, 1.0, "1"] do
+      assert_raise FunctionClauseError, fn -> HLL.add_hash(sketch, Enum.at([hash], 0)) end
+    end
+  end
+
+  test "precisions are checked" do
+    for precision <- [3, 17, 14.0, nil] do
+      assert_raise FunctionClauseError, fn -> HLL.new(Enum.at([precision], 0)) end
+    end
+  end
+
   test "merging different precisions raises" do
     assert_raise ArgumentError, ~r/different precisions/, fn ->
       HLL.merge(HLL.new(4), HLL.new(5))

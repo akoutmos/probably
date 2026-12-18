@@ -2,7 +2,7 @@ defmodule Probably.MinHashTest do
   use ExUnit.Case, async: true
   doctest Probably.MinHash
 
-  alias Probably.{Codec, MinHash}
+  alias Probably.{Codec, Hash, MinHash}
 
   # Two sets of `n` items each that have `common` items in both.
   defp pair(slots, n, common, kind) do
@@ -76,6 +76,29 @@ defmodule Probably.MinHashTest do
   defp slots(sketch) do
     <<_header::binary-size(12), words::binary>> = Codec.encode(sketch)
     for <<word::56 <- words>>, do: word
+  end
+
+  test "add_hash takes hashes in 0..2**58 - 1, as add makes them" do
+    sketch = MinHash.new(16)
+
+    for item <- [0, "a", {:user, 1}] do
+      assert MinHash.add_hash(sketch, Hash.hash(item)) === MinHash.add(sketch, item)
+    end
+
+    # The remainder picks the slot, which keeps the highest quotient, plus one.
+    assert slots(MinHash.add_hash(sketch, 0)) == [1 | List.duplicate(0, 15)]
+    higher = MinHash.add_hash(MinHash.add_hash(sketch, 16 * 5 + 3), 16 * 2 + 3)
+    assert slots(higher) == List.duplicate(0, 3) ++ [6 | List.duplicate(0, 12)]
+
+    # With the fewest slots, the largest hash leaves 2 ** 54, which a word still holds.
+    top = MinHash.add_hash(sketch, 2 ** 58 - 1)
+    assert slots(top) == List.duplicate(0, 15) ++ [2 ** 54]
+    assert MinHash.valid?(top)
+    assert Codec.decode(Codec.encode(top)) == {:ok, top}
+
+    for hash <- [-1, 2 ** 58, 1.0] do
+      assert_raise FunctionClauseError, fn -> MinHash.add_hash(sketch, Enum.at([hash], 0)) end
+    end
   end
 
   test "sizes are checked" do

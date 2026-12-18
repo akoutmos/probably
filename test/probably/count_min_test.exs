@@ -2,7 +2,7 @@ defmodule Probably.CountMinTest do
   use ExUnit.Case, async: true
   doctest Probably.CountMin
 
-  alias Probably.{Codec, CountMin}
+  alias Probably.{Codec, CountMin, Hash}
 
   @max 2 ** 56 - 1
 
@@ -57,6 +57,26 @@ defmodule Probably.CountMinTest do
     assert CountMin.estimate(sketch, "a") == 7
     assert CountMin.add(sketch, "b", 0) == sketch
     assert_raise FunctionClauseError, fn -> CountMin.add(sketch, "a", -1) end
+  end
+
+  test "add_hash and estimate_hash take hashes in 0..2**58 - 1, as add makes them" do
+    sketch = CountMin.new()
+
+    for item <- [0, "a", {:user, 1}] do
+      hash = Hash.hash(item)
+      assert CountMin.add_hash(sketch, hash) === CountMin.add(sketch, item)
+      assert CountMin.add_hash(sketch, hash, 3) === CountMin.add(sketch, item, 3)
+      assert CountMin.estimate_hash(CountMin.add(sketch, item, 3), hash) == 3
+    end
+
+    for hash <- [0, 2 ** 58 - 1] do
+      assert CountMin.estimate_hash(CountMin.add_hash(sketch, hash), hash) == 1
+    end
+
+    for function <- [&CountMin.add_hash/2, &CountMin.estimate_hash/2],
+        hash <- [-1, 2 ** 58, 1.0] do
+      assert_raise FunctionClauseError, fn -> function.(sketch, hash) end
+    end
   end
 
   test "merging again counts again" do

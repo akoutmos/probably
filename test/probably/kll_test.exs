@@ -200,6 +200,10 @@ defmodule Probably.KLLTest do
       assert_raise FunctionClauseError, fn -> KLL.quantiles(sketch, [0.5, share]) end
     end
 
+    for value <- [nil, "1"] do
+      assert_raise FunctionClauseError, fn -> KLL.at_most(KLL.new(), Enum.at([value], 0)) end
+    end
+
     assert_raise ArgumentError, ~r/different sizes/, fn -> KLL.merge(KLL.new(8), KLL.new(9)) end
   end
 
@@ -311,10 +315,12 @@ defmodule Probably.KLLTest do
           header.(8) <> list.([1, 8]) <> list.(Enum.to_list(1..8)),
           # more error than the levels allow
           <<8::16, 2::64, 1::64, 0::64>> <> list.([1, 2]) <> list.([1, 2]),
-          # what is not a number, a kind of item there is not, and lists that end too soon
+          # what is not a number, a kind of item there is not, and lists that end too soon,
+          # before their first item or after it
           header.(1) <> list.([1, 1]) <> <<1::32, 1, 0x7FF0::16, 0::48>>,
           header.(1) <> list.([1, 1]) <> <<1::32, 2, 2 ** 63 + 1::64>>,
           header.(2) <> list.([1, 2.5]) <> <<3::32>>,
+          header.(2) <> list.([1, 2.5]) <> <<2::32, 1, 2.5::float>>,
           good <> <<0>>
         ] do
       assert decode.(content) == {:error, :corrupt}, inspect(content)

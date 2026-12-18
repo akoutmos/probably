@@ -108,6 +108,28 @@ defmodule Probably.EctoTest do
       end
     end
 
+    test "accepts nil, which empties the field" do
+      for {field, sketch} <- [
+            visitors: HLL.new(12),
+            seen_events: Bloom.new(10_000),
+            page_views: CountMin.new(0.005),
+            buyers: MinHash.new(256),
+            top_pages: MisraGries.new(10_000),
+            sampled_visits: Reservoir.new(10_000),
+            response_times: KLL.new(20_000),
+            customer_ids: IBLT.new(20),
+            blocked_addresses: BinaryFuse.new([1], 16)
+          ] do
+        assert %{valid?: true, changes: changes} = cast(field, nil)
+        assert changes == %{}
+
+        stored = Map.put(%DailyStats{}, field, sketch)
+        changeset = Changeset.cast(stored, %{field => nil}, [field])
+        assert %{valid?: true, changes: changes} = changeset
+        assert changes == %{field => nil}
+      end
+    end
+
     test "says which size a sketch must have" do
       assert errors(cast(:visitors, HLL.new(14))) == %{visitors: ["must have precision 12"]}
 
