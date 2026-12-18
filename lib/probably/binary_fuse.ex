@@ -70,15 +70,29 @@ defmodule Probably.BinaryFuse do
   @max_segments 65_536
 
   # How large segments are, and how many cells there are for each 1,000 items, from a
-  # number of items on. These follow the formulas of the paper, which use logarithms.
+  # number of items on. They come from the formulas of the paper, rounded up: from
+  # `3.33 ** (bits - 2.25)` items on, segments of `2 ** bits` cells, and
+  # `1_000 * max(1.125, 0.875 + 0.25 * ln(1_000_000) / ln(items + 2))` cells for each
+  # 1,000 items. They are written out because logarithms can differ in the last bit
+  # between machines, and every machine should make the same filter of the same items.
   # They only decide how large a filter gets, so they can change at any time.
-  @sizes for(
-           bits <- @max_segment_bits..@min_segment_bits//-1,
-           items = if(bits == @min_segment_bits, do: 0, else: ceil(3.33 ** (bits - 2.25))),
-           do:
-             {items, bits,
-              ceil(1_000 * max(1.125, 0.875 + 0.25 * :math.log(1.0e6) / :math.log(items + 2)))}
-         )
+  @sizes [
+    {15_261_887, 16, 1125},
+    {4_583_150, 15, 1125},
+    {1_376_322, 14, 1125},
+    {413_310, 13, 1143},
+    {124_118, 12, 1170},
+    {37_273, 11, 1204},
+    {11_193, 10, 1246},
+    {3362, 9, 1301},
+    {1010, 8, 1375},
+    {304, 7, 1479},
+    {92, 6, 1636},
+    {28, 5, 1891},
+    {9, 4, 2316},
+    {3, 3, 3022},
+    {0, 2, 5858}
+  ]
 
   defguardp is_bits(bits) when bits === 8 or bits === 16
 

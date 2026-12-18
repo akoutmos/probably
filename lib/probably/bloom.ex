@@ -24,6 +24,9 @@ defmodule Probably.Bloom do
   error rate. At the default rate of 1% a filter takes about 10 bits per item,
   whatever the items are: 1.2 MB for a million, plus a quarter in memory.
 
+  The size is the same on every machine, so a filter made on a laptop merges with
+  one made on a server with the same arguments.
+
   ## Representation
 
   The bits are split in blocks of 896, and an item only touches one of them. A
@@ -54,6 +57,11 @@ defmodule Probably.Bloom do
   @block_bits @word_bits * Blocks.block_words()
   @max_blocks Blocks.max_blocks()
   @max_hashes 32
+
+  # How many items a block holds on average at most, for `new/2`, and how many it
+  # can then hold.
+  @most_load 2.0 * @block_bits
+  @most_items ceil(@most_load + 12 * :math.sqrt(@most_load) + 12)
 
   @hash_range bsl(1, Probably.Hash.bits())
 
@@ -229,41 +237,95 @@ defmodule Probably.Bloom do
   end
 
   # The most items a block can hold on average at an error rate, and the number
-  # of bits per item that allows it.
+  # of bits per item that allows it. Filters only merge when they have the same size,
+  # so this only adds, subtracts, multiplies, divides and takes square roots. IEEE 754
+  # rounds those the same way on every machine, while logarithms and powers can
+  # differ in the last bit, and with them the size of a filter made elsewhere.
   defp best_load(error_rate) do
     # Without blocks, the best number is the first of these.
-    hashes = round(-:math.log2(error_rate))
+    hashes = rounded_log2(error_rate * error_rate, 0, 2.0)
 
     Enum.max(
       for hashes <- max(hashes - 4, 1)..(hashes + 1),
-          do: {load(0.0, 2.0 * @block_bits, error_rate, hashes, 50), hashes}
+          do: {load(0.0, @most_load, error_rate, wrong_rates(hashes), 50), hashes}
     )
   end
 
-  defp load(low, _high, _error_rate, _hashes, 0), do: low
+  # -log2(error_rate), rounded: the n with 2 ** (1 - 2n) >= error_rate ** 2 > 2 ** (-1 - 2n).
+  defp rounded_log2(square, n, bound) when square <= bound / 4,
+    do: rounded_log2(square, n + 1, bound / 4)
 
-  defp load(low, high, error_rate, hashes, left) do
-    middle = (low + high) / 2
+  defp rounded_log2(_square, n, _bound), do: n
 
-    if error_rate(middle, hashes) <= error_rate,
-      do: load(middle, high, error_rate, hashes, left - 1),
-      else: load(low, middle, error_rate, hashes, left - 1)
-  end
+  # The chance that an item that was not added is reported, for a block that holds
+  # 0, 1, 2... items: that each of its bits is one of those the items set.
+  defp wrong_rates(hashes) do
+    kept = power(1 - 1 / @block_bits, hashes)
 
-  # The expected error rate when a block holds `load` items on average. Items
-  # fall into blocks at random, so how many one holds has a Poisson distribution.
-  defp error_rate(load, hashes) do
-    most = ceil(load + 12 * :math.sqrt(load) + 12)
-
-    {sum, _, _} =
-      Enum.reduce(0..most, {0.0, -load, 1.0}, fn items, {sum, log_chance, unset} ->
-        wrong = :math.pow(1 - unset, hashes)
-
-        {sum + :math.exp(log_chance) * wrong, log_chance + :math.log(load / (items + 1)),
-         unset * :math.pow(1 - 1 / @block_bits, hashes)}
+    {rates, _unset} =
+      Enum.map_reduce(0..@most_items, 1.0, fn _items, unset ->
+        {power(1 - unset, hashes), unset * kept}
       end)
 
-    sum
+    List.to_tuple(rates)
+  end
+
+  defp power(_x, 0), do: 1.0
+  defp power(x, n) when rem(n, 2) == 0, do: power(x * x, div(n, 2))
+  defp power(x, n), do: x * power(x * x, div(n, 2))
+
+  defp load(low, _high, _error_rate, _wrong, 0), do: low
+
+  defp load(low, high, error_rate, wrong, left) do
+    middle = (low + high) / 2
+
+    if error_rate(middle, wrong) <= error_rate,
+      do: load(middle, high, error_rate, wrong, left - 1),
+      else: load(low, middle, error_rate, wrong, left - 1)
+  end
+
+  # The expected error rate when a block holds `load` items on average. Items fall
+  # into blocks at random, so how many one holds has a Poisson distribution. Its
+  # chances are taken from the likeliest number outward, each from the one before,
+  # and divided by their total, which needs no e ** -load.
+  defp error_rate(load, wrong) do
+    spread = 12 * :math.sqrt(load) + 12
+    likeliest = trunc(load)
+    last = min(ceil(load + spread), @most_items)
+    first = max(trunc(load - spread), 0)
+    {total, sum} = upward(likeliest, last, load, wrong, 1.0, 0.0, 0.0)
+    {total, sum} = downward(likeliest - 1, first, load, wrong, likeliest / load, total, sum)
+    sum / total
+  end
+
+  defp upward(items, last, _load, _wrong, _chance, total, sum) when items > last,
+    do: {total, sum}
+
+  defp upward(items, last, load, wrong, chance, total, sum) do
+    upward(
+      items + 1,
+      last,
+      load,
+      wrong,
+      chance * load / (items + 1),
+      total + chance,
+      sum + chance * elem(wrong, items)
+    )
+  end
+
+  defp downward(items, first, _load, _wrong, _chance, total, sum) when items < first,
+    do: {total, sum}
+
+  defp downward(items, first, load, wrong, chance, total, sum) do
+    downward(
+      items - 1,
+      first,
+      load,
+      wrong,
+      chance * items / load,
+      total + chance,
+      sum + chance * elem(wrong, items)
+    )
   end
 
   defimpl Collectable do

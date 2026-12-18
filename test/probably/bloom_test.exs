@@ -189,6 +189,27 @@ defmodule Probably.BloomTest do
     end
   end
 
+  # The same goes for other machines: a filter made on a server must merge with one
+  # made on a laptop. The largest counts show the sizes to 8 digits, so a machine
+  # that rounds differently fails here.
+  test "the sizes are the same on every machine" do
+    items = [1, 1_000, 123_456, 10_000_000, 765_432_109]
+
+    for {rate, hashes, sizes} <- [
+          {0.5, 1, [1, 2, 199, 16_102, 1_232_462]},
+          {0.1, 3, [1, 6, 665, 53_813, 4_118_959]},
+          {0.05, 4, [1, 8, 866, 70_126, 5_367_611]},
+          {0.01, 7, [1, 11, 1347, 109_044, 8_346_541]},
+          {0.001, 10, [1, 17, 2071, 167_690, 12_835_504]},
+          {0.0001, 12, [1, 24, 2861, 231_663, 17_732_183]},
+          {0.00001, 15, [1, 31, 3739, 302_787, 23_176_276]},
+          {0.000001, 17, [1, 39, 4731, 383_138, 29_326_578]}
+        ],
+        {items, blocks} <- Enum.zip(items, sizes) do
+      assert %Bloom{blocks: ^blocks, hashes: ^hashes} = Bloom.new(items, rate)
+    end
+  end
+
   # Stored filters depend on these exact values. If this test fails, existing
   # databases can no longer be read: add a new number for the sketch instead.
   test "the binary format never changes" do
