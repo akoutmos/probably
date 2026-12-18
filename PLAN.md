@@ -38,7 +38,7 @@ Made while building, and open to change:
 
 | Decision | Reason |
 |---|---|
-| Working name `Probably` | Calls read well: `Probably.member?(filter, x)`. Not confirmed, see open questions |
+| The name is `Probably` | Calls read well: `Probably.Bloom.member?(filter, x)`. Settled on 2026-12-18 |
 | Sketch cores take integer hashes; hashing happens once, in `Probably.Hash` | Lynx laws cannot range over arbitrary functions. This way the core does not depend on the hash |
 | 58-bit hash from two `:erlang.phash2` calls | One call gives at most 32 bits. 58 bits stays a small integer on the BEAM, and Lynx models `phash2` exactly |
 | Atoms are hashed by their name | `phash2` returns the hash of a bare atom unmixed. With atoms of four letters a Bloom filter for 1% was wrong for 10%, and MinHash found a similarity of 0.08 instead of 0.5 |
@@ -235,13 +235,13 @@ are out of scope: their answers are exact, and only their running time is random
 
 - [x] Run the PostgreSQL tests: done on 2026-12-17, on PostgreSQL 18.6.
 - [x] Choose a license: MIT, decided 2026-12-16.
-- [ ] Settle the name. `probably` was free on Hex on 2026-12-16.
+- [x] Settle the name: `probably`, on 2026-12-18. It was still free on Hex that day.
 - [x] Add CI: `.github/workflows/main.yml`, written on 2026-12-17. It runs the tests with PostgreSQL
       on Elixir 1.18, 1.19 and 1.20, the laws on the versions in `.tool-versions`, and checks
       formatting and warnings, also without Ecto. Credo, Doctor and Dialyzer followed the same day,
       and on 2026-12-18 a job that checks every exported law with all six checkers.
 - [x] Prepare the Hex package: metadata, docs, `CHANGELOG.md` and `VERSION`, on 2026-12-17.
-- [ ] Publish 0.1.0: put a date in `CHANGELOG.md`, tag the commit `0.1.0` and run `mix hex.publish`.
+- [ ] Publish 0.1.0: tag the commit `0.1.0` and run `mix hex.publish`. `CHANGELOG.md` is dated 2026-12-18.
 - [ ] Use it in an app for a while before calling it 1.0.0, which promises a stable API and format.
 
 ### 1. Bloom filter: done
@@ -416,7 +416,6 @@ job `independent_checks`.
 
 ## Open questions
 
-- **Name.** `probably` was free on Hex on 2026-12-16. `roughly` was the runner-up.
 - **Oldest supported Elixir.** Lynx needs 1.18, but only for tests.
 - **One package or two?** Ecto support could move to `probably_ecto` if the optional dependency
   becomes awkward.
