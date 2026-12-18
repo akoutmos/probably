@@ -93,7 +93,8 @@ defmodule Probably.Reservoir do
   Adds an item, which may or may not end up in the sample.
 
   The random number comes from `:rand`, so a sample can be repeated by calling
-  `:rand.seed/2` first.
+  `:rand.seed/2` first. Do not seed shards that will be merged the same way, or their
+  items draw the same numbers and the merged sample is not fair.
 
   Raises `ArgumentError` when the item is not a 64-bit integer or a binary of at most
   65,535 bytes.

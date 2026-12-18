@@ -114,6 +114,7 @@ if Code.ensure_loaded?(Ecto.ParameterizedType) do
     not a sketch or is a `Probably.BinaryFuse`, when `field` is not of the Ecto type
     of that sketch, when `struct` has no value for the primary key or the conflict
     target, and when the schema has no primary key and no `:conflict_target` is given.
+    Ecto raises too when the stored value cannot be loaded, as it does for any query.
 
     It joins the surrounding transaction when there is one, and the row then
     stays locked until that ends. If one transaction merges into several rows,

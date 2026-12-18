@@ -24,7 +24,9 @@ defmodule Probably.KLL do
   list it is also proven that quantiles are that close, that every quantile is an
   item that was added, and that the lowest and the highest are exact. How much closer
   the estimates typically are is *not* proven. It relies on chance and is covered by
-  statistical tests.
+  statistical tests. Which half of a level moves up depends on a hash of the items, so
+  someone who chooses all of them can make the typical error larger, though never
+  more than `error/1`.
 
   | Size | Typical error | Limit at a million items | Encoded |
   |---|---|---|---|
