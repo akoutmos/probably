@@ -319,7 +319,7 @@ from(s in DailyStats, where: s.day >= ^monday and not is_nil(s.visitors), select
 |> Probably.HLL.estimate()
 ```
 
-Four things to know:
+Five things to know:
 
 - **Always use `Probably.Ecto.merge/5`.** Loading a sketch, adding to it and saving it with
   `Repo.update/2` loses items when two processes do it at once. In a Bloom filter that means missing
@@ -329,6 +329,10 @@ Four things to know:
 - **Each merge rewrites the whole column.** Merge in batches, and prefer a row per day or per customer
   to one large Bloom filter.
 - **A binary fuse filter is replaced, not merged.** Make a new one, and save it with `Repo.update/2`.
+- **Changing a field's options splits its rows in two.** Rows keep the size they were saved with,
+  and sketches of different sizes never merge: `merge/2` raises `ArgumentError`, and
+  `Probably.Ecto.merge/5` returns `{:error, :incompatible}`. To total rows across such a change, leave
+  out those of the old size, for example with `where: s.day >= ^changed_on`.
 
 ## What is proven
 
