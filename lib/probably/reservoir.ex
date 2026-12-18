@@ -15,11 +15,14 @@ defmodule Probably.Reservoir do
   so did about 12% of everything. How far off that is depends on the size of the
   sample, and not on that of the stream:
 
-  | Size | Highest typical error of a share |
-  |---|---|
-  | 100 | 5 points |
-  | 1,000 (default) | 1.6 points |
-  | 10,000 | 0.5 points |
+  | Size | Highest typical error of a share | A million items take |
+  |---|---|---|
+  | 100 | 5 points | 0.04 s |
+  | 1,000 (default) | 1.6 points | 0.09 s |
+  | 10,000 | 0.5 points | 3.3 s |
+
+  An item that makes it into the sample takes time in proportion to the size, so
+  the largest samples are much slower to fill. Times are from an Apple M5 Pro.
 
   ## How it works, and what is proven
 
