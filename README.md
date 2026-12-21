@@ -418,7 +418,7 @@ asking include the time to hash an item:
 
 | Sketch                                  | Add an item        | Ask                           | Merge    | Encode   | Decode   |
 | --------------------------------------- | ------------------ | ----------------------------- | -------- | -------- | -------- |
-| HyperLogLog                             | 0.07 µs            | 270 µs                        | 190 µs   | 7 µs     | 23 µs    |
+| HyperLogLog                             | 0.07 µs            | 270 µs                        | 20 µs    | 7 µs     | 23 µs    |
 | Bloom filter, for a million items at 1% | 0.24 µs            | 0.07 µs                       | 1,200 µs | 1,700 µs | 7,300 µs |
 | Count-Min                               | 0.22 µs            | 0.07 µs                       | 120 µs   | 100 µs   | 230 µs   |
 | MinHash                                 | 0.04 µs            | 2.5 µs                        | 6 µs     | 7 µs     | 16 µs    |
@@ -449,6 +449,10 @@ mix test --only laws           # proofs
 mix run bench/hll.exs          # timings, and others in bench
 DATABASE_URL=ecto://postgres:postgres@localhost/probably_test mix test   # everything
 ```
+
+[CONTRIBUTING.md](https://github.com/akoutmos/probably/blob/master/CONTRIBUTING.md) has the rest: what to
+check before a pull request, how to add a sketch, why things are the way they are, and how to work on the
+proofs.
 
 ## Attribution
 
